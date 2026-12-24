@@ -210,6 +210,80 @@ echo "BOOTSTRAP_OK\\n";
     print("Local WordPress setup complete.", flush=True)
 
 
+def ensure_demo_data():
+    """Guarantee 8 WooCommerce products + sample orders exist (runs in a fresh PHP process)."""
+    seed_php = os.path.join(WP_DIR, "_seed_demo_data.php")
+    with open(seed_php, "w", encoding="utf-8") as f:
+        f.write(f"""<?php
+$_SERVER['HTTP_HOST'] = '127.0.0.1:{WP_PORT}';
+$_SERVER['SERVER_NAME'] = '127.0.0.1';
+$_SERVER['REQUEST_URI'] = '/';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+require_once __DIR__ . '/wp-load.php';
+
+if (!class_exists('WC_Product_Simple')) {{
+    echo "WC_NOT_LOADED\\n";
+    exit(1);
+}}
+
+$counts = wp_count_posts('product');
+$existing = isset($counts->publish) ? intval($counts->publish) : 0;
+$product_ids = array();
+
+if ($existing < 8) {{
+    $items = array(
+        array('Classic Cotton Hoodie', 'HD-101', '54.00', 18),
+        array('Merino Crewneck Sweater', 'SW-204', '89.00', 4),
+        array('Canvas Utility Tote', 'BG-309', '32.00', 42),
+        array('Insulated Travel Mug', 'MG-412', '28.00', 7),
+        array('Slim Chino Trousers', 'PT-515', '68.00', 25),
+        array('Leather Card Wallet', 'WL-618', '45.00', 3),
+        array('Heavyweight Tee Pack', 'TS-721', '38.00', 60),
+        array('Waterproof Trail Jacket', 'JK-824', '129.00', 9),
+    );
+    foreach ($items as $it) {{
+        if (wc_get_product_id_by_sku($it[1])) {{
+            $product_ids[] = wc_get_product_id_by_sku($it[1]);
+            continue;
+        }}
+        $p = new WC_Product_Simple();
+        $p->set_name($it[0]);
+        $p->set_sku($it[1]);
+        $p->set_regular_price($it[2]);
+        $p->set_manage_stock(true);
+        $p->set_stock_quantity($it[3]);
+        $p->set_stock_status('instock');
+        $p->set_status('publish');
+        $product_ids[] = $p->save();
+    }}
+    echo "SEEDED_PRODUCTS=" . count($product_ids) . "\\n";
+}} else {{
+    echo "EXISTING_PRODUCTS=" . $existing . "\\n";
+    $q = wc_get_products(array('limit' => 8, 'return' => 'ids'));
+    $product_ids = $q;
+}}
+
+// Seed a few completed orders so Reorder Forecasting has sales velocity data
+$orders = wc_get_orders(array('limit' => 1, 'return' => 'ids'));
+if (empty($orders) && !empty($product_ids)) {{
+    for ($d = 1; $d <= 4; $d++) {{
+        $order = wc_create_order();
+        $pid = $product_ids[($d - 1) % count($product_ids)];
+        $order->add_product(wc_get_product($pid), $d + 1);
+        $order->calculate_totals();
+        $order->update_status('completed', 'Demo seed order', true);
+    }}
+    echo "SEEDED_ORDERS=4\\n";
+}}
+""")
+    res = subprocess.run(
+        ["php", "-d", "memory_limit=512M", seed_php],
+        capture_output=True, text=True, check=True,
+    )
+    os.remove(seed_php)
+    print(f"Demo data check: {res.stdout.strip()}", flush=True)
+
+
 def start_php_server():
     log_path = os.path.join(REC_DIR, "php_server.log")
     log_f = open(log_path, "w", encoding="utf-8")
@@ -292,16 +366,43 @@ def click_tab_by_text(page, recorder, scene, keywords):
     return VIEW_W * 0.5, VIEW_H * 0.25
 
 
-def wait_for_scene_budget(scene_start, target_dur):
-    elapsed = time.time() - scene_start
-    rem = target_dur - elapsed
-    if rem > 0.05:
-        time.sleep(rem)
+def glide_through_budget(page, recorder, scene, scene_start, target_dur, waypoints):
+    """Keep the cursor smoothly guiding the viewer until the scene budget finishes."""
+    idx = 0
+    while True:
+        rem = target_dur - (time.time() - scene_start)
+        if rem <= 0.15:
+            break
+        if rem > 1.8 and waypoints:
+            wx, wy, wz = waypoints[idx % len(waypoints)]
+            move_and_click(page, recorder, scene, wx, wy, do_click=False, wait_after=min(1.4, rem - 0.6), zoom=wz)
+            idx += 1
+        else:
+            time.sleep(min(0.25, rem))
+
+
+def click_first_visible(page, recorder, scene, selectors, wait_after=1.2, zoom=1.35, label="element"):
+    for sel in selectors:
+        loc = page.locator(sel).first
+        try:
+            if loc.is_visible(timeout=1200):
+                box = loc.bounding_box()
+                if box:
+                    cx = box["x"] + box["width"] / 2.0
+                    cy = box["y"] + box["height"] / 2.0
+                    move_and_click(page, recorder, scene, cx, cy, do_click=True, wait_after=wait_after, zoom=zoom)
+                    print(f"  [{scene}] Clicked {label}: {sel}", flush=True)
+                    return True
+        except Exception:
+            continue
+    print(f"  [{scene}] WARNING: Could not find {label}", flush=True)
+    return False
 
 
 def main():
     os.makedirs(REC_DIR, exist_ok=True)
     setup_local_wordpress()
+    ensure_demo_data()
 
     timings_path = os.path.join(AUDIO_DIR, "timings.json")
     timings = {}
@@ -349,11 +450,13 @@ def main():
             s1_t0 = time.time()
             s1_budget = scene_budget("01_hook", 12.0)
             recorder.log("01_hook", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.0)
-            time.sleep(1.5)
-            move_and_click(page, recorder, "01_hook", 620, 320, do_click=False, wait_after=1.6, zoom=1.18)
-            move_and_click(page, recorder, "01_hook", 1180, 440, do_click=False, wait_after=1.8, zoom=1.18)
-            recorder.log("01_hook", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.0)
-            wait_for_scene_budget(s1_t0, s1_budget)
+            time.sleep(1.2)
+            glide_through_budget(page, recorder, "01_hook", s1_t0, s1_budget, [
+                (540, 280, 1.15),
+                (1180, 360, 1.18),
+                (760, 560, 1.16),
+                (960, 480, 1.02),
+            ])
             marks["01_hook"] = {"start": round(s1_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s1_t0, 3)}
             print(f"Recorded 01_hook ({marks['01_hook']['recorded_dur']:.2f}s)", flush=True)
 
@@ -361,27 +464,37 @@ def main():
             s2_t0 = time.time()
             s2_budget = scene_budget("02_inline", 18.0)
             inject_cursor(page)
-            inputs = page.locator("table input[type='number'], table input[type='text']")
+            inputs = page.locator("table tbody input[type='number'], table tbody input[type='text']")
+            edited = 0
             try:
                 count = min(inputs.count(), 4)
+                new_vals = ["24", "12", "50", "15"]
                 for i in range(count):
-                    box = inputs.nth(i).bounding_box()
+                    inp = inputs.nth(i)
+                    if not inp.is_visible(timeout=1000):
+                        continue
+                    box = inp.bounding_box()
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.6, zoom=1.48)
-                        page.keyboard.press("ArrowUp")
-                        time.sleep(0.35)
-                        page.keyboard.press("ArrowUp")
-                        time.sleep(0.9)
-            except Exception:
-                move_and_click(page, recorder, "02_inline", 820, 460, do_click=False, wait_after=2.0, zoom=1.38)
-            recorder.log("02_inline", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.06)
-            wait_for_scene_budget(s2_t0, s2_budget)
+                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.35, zoom=1.45)
+                        page.keyboard.press("Control+A")
+                        page.keyboard.type(new_vals[i % len(new_vals)], delay=70)
+                        page.keyboard.press("Tab")
+                        edited += 1
+                        time.sleep(0.8)
+            except Exception as e:
+                print(f"  [02_inline] Input edit error: {e}", flush=True)
+            print(f"  [02_inline] Edited {edited} inline cells", flush=True)
+            glide_through_budget(page, recorder, "02_inline", s2_t0, s2_budget, [
+                (820, 420, 1.25),
+                (1220, 520, 1.25),
+                (960, 480, 1.06),
+            ])
             marks["02_inline"] = {"start": round(s2_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s2_t0, 3)}
             print(f"Recorded 02_inline ({marks['02_inline']['recorded_dur']:.2f}s)", flush=True)
 
-            # --- Scene 3: Bulk Adjustments & One-Click Save ---
+            # --- Scene 3: Bulk Adjustments & Commit Changes ---
             s3_t0 = time.time()
             s3_budget = scene_budget("03_batch", 20.0)
             inject_cursor(page)
@@ -391,23 +504,41 @@ def main():
                 for i in range(ccount):
                     box = checks.nth(i).bounding_box()
                     if box:
-                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=True, wait_after=0.6, zoom=1.45)
-            except Exception:
-                pass
+                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=True, wait_after=0.55, zoom=1.42)
+            except Exception as e:
+                print(f"  [03_batch] Checkbox error: {e}", flush=True)
 
-            # Try clicking Save / Apply button if visible
-            for label in ["Save", "Apply", "Update", "Commit"]:
-                btn = page.locator(f"button:has-text('{label}'), input[type='submit'][value*='{label}' i]").first
-                try:
-                    if btn.is_visible(timeout=1200):
-                        box = btn.bounding_box()
-                        if box:
-                            move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=True, wait_after=1.8, zoom=1.42)
-                            break
-                except Exception:
-                    continue
-            recorder.log("03_batch", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.04)
-            wait_for_scene_budget(s3_t0, s3_budget)
+            # Click Commit Changes / Save Changes / Apply so the Audit Ledger records the update
+            committed = click_first_visible(
+                page, recorder, "03_batch",
+                [
+                    "button:has-text('Commit Changes')",
+                    "button:has-text('Commit')",
+                    "button:has-text('Save Changes')",
+                    "button:has-text('Apply Changes')",
+                    "button:has-text('Save')",
+                    "button:has-text('Apply')",
+                    "input[type='submit'][value*='Commit' i]",
+                    "input[type='submit'][value*='Save' i]",
+                ],
+                wait_after=1.5, zoom=1.42, label="Commit Changes button",
+            )
+            if committed:
+                # If a confirmation modal/button appears, confirm it
+                click_first_visible(
+                    page, recorder, "03_batch",
+                    [
+                        "button:has-text('Confirm')",
+                        "button:has-text('Yes')",
+                        ".modal button.button-primary",
+                    ],
+                    wait_after=1.8, zoom=1.35, label="Confirm modal (optional)",
+                )
+            glide_through_budget(page, recorder, "03_batch", s3_t0, s3_budget, [
+                (960, 340, 1.18),
+                (760, 520, 1.22),
+                (960, 480, 1.04),
+            ])
             marks["03_batch"] = {"start": round(s3_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s3_t0, 3)}
             print(f"Recorded 03_batch ({marks['03_batch']['recorded_dur']:.2f}s)", flush=True)
 
@@ -417,10 +548,12 @@ def main():
             click_tab_by_text(page, recorder, "04_ledger", ["Ledger", "History", "Audit", "Log"])
             inject_cursor(page)
             time.sleep(1.0)
-            move_and_click(page, recorder, "04_ledger", 720, 420, do_click=False, wait_after=2.2, zoom=1.35)
-            move_and_click(page, recorder, "04_ledger", 1180, 480, do_click=False, wait_after=2.2, zoom=1.35)
-            recorder.log("04_ledger", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.04)
-            wait_for_scene_budget(s4_t0, s4_budget)
+            glide_through_budget(page, recorder, "04_ledger", s4_t0, s4_budget, [
+                (640, 380, 1.32),
+                (1180, 420, 1.32),
+                (820, 540, 1.28),
+                (960, 460, 1.06),
+            ])
             marks["04_ledger"] = {"start": round(s4_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s4_t0, 3)}
             print(f"Recorded 04_ledger ({marks['04_ledger']['recorded_dur']:.2f}s)", flush=True)
 
@@ -430,10 +563,12 @@ def main():
             click_tab_by_text(page, recorder, "05_planner", ["Forecast", "Planner", "Reorder"])
             inject_cursor(page)
             time.sleep(1.0)
-            move_and_click(page, recorder, "05_planner", 760, 440, do_click=False, wait_after=2.2, zoom=1.35)
-            move_and_click(page, recorder, "05_planner", 1220, 500, do_click=False, wait_after=2.2, zoom=1.35)
-            recorder.log("05_planner", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.04)
-            wait_for_scene_budget(s5_t0, s5_budget)
+            glide_through_budget(page, recorder, "05_planner", s5_t0, s5_budget, [
+                (680, 400, 1.32),
+                (1240, 440, 1.32),
+                (880, 560, 1.26),
+                (960, 480, 1.06),
+            ])
             marks["05_planner"] = {"start": round(s5_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s5_t0, 3)}
             print(f"Recorded 05_planner ({marks['05_planner']['recorded_dur']:.2f}s)", flush=True)
 
@@ -449,13 +584,15 @@ def main():
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.5, zoom=1.50)
+                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.45, zoom=1.48)
                         page.keyboard.type("hoodie", delay=110)
-                        time.sleep(1.8)
-            except Exception:
-                move_and_click(page, recorder, "06_filters", 560, 260, do_click=False, wait_after=1.8, zoom=1.35)
-            recorder.log("06_filters", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.05)
-            wait_for_scene_budget(s6_t0, s6_budget)
+                        time.sleep(1.6)
+            except Exception as e:
+                print(f"  [06_filters] Search box error: {e}", flush=True)
+            glide_through_budget(page, recorder, "06_filters", s6_t0, s6_budget, [
+                (760, 420, 1.30),
+                (960, 480, 1.05),
+            ])
             marks["06_filters"] = {"start": round(s6_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s6_t0, 3)}
             print(f"Recorded 06_filters ({marks['06_filters']['recorded_dur']:.2f}s)", flush=True)
 
