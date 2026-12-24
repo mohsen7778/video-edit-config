@@ -1,0 +1,47 @@
+{
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "crf": 18,
+    "preset": "medium",
+    "filename": "tallyman_demo_1080p.mp4"
+  },
+  "pacing": {
+    "pad_between_scenes": 0.35,
+    "outro_tail": 1.2
+  },
+  "camera": {
+    "enabled": true,
+    "zoom_ramp_sec": 0.65,
+    "zoom_strength_multiplier": 1.0,
+    "use_recorded_zoom_plan": true,
+    "scene_zoom_overrides": {}
+  },
+  "captions": {
+    "enabled": true,
+    "font_name": "DejaVu Sans",
+    "font_size": 36,
+    "bold": 1,
+    "margin_lr": 120,
+    "margin_v": 34,
+    "primary_color": "&H00FFFFFF",
+    "outline_color": "&H0007090F",
+    "back_color": "&H8C07090F",
+    "outline_width": 12
+  },
+  "outro": {
+    "brand_tag": "Built for WooCommerce",
+    "title": "Tallyman",
+    "subtitle": "Bulk stock updates, audit history, and local reorder forecasting right inside your WordPress admin.",
+    "features": [
+      "Free on WordPress.org",
+      "HPOS Compatible",
+      "Zero Tracking"
+    ],
+    "cta_text": "Try the Live Preview in your browser",
+    "cta_url": "wordpress.org/plugins/tallyman",
+    "fade_in_sec": 0.45,
+    "fade_out_sec": 0.85
+  }
+}
