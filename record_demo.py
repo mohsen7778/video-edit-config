@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 import time
+import urllib.parse
 from playwright.sync_api import sync_playwright
 
 WORK_DIR = "/kaggle/working/tallyman_demo"
@@ -11,12 +12,51 @@ AUDIO_DIR = os.path.join(WORK_DIR, "audio")
 VIEW_W = 1280
 VIEW_H = 720
 
-# WordPress Playground URL with WooCommerce + Tallyman pre-installed
-PLAYGROUND_URL = (
-    "https://playground.wordpress.net/"
-    "?mode=seamless&plugin=woocommerce&plugin=tallyman"
-    "&url=%2Fwp-admin%2Fadmin.php%3Fpage%3Dtallyman"
-)
+def build_playground_url():
+    seed_php = (
+        "<?php require_once '/wordpress/wp-load.php'; "
+        "delete_transient('_wc_activation_redirect'); "
+        "update_option('woocommerce_onboarding_profile', array('skipped' => true, 'completed' => true)); "
+        "update_option('woocommerce_task_list_hidden', 'yes'); "
+        "update_option('woocommerce_task_list_complete', 'yes'); "
+        "if (class_exists('WC_Product_Simple')) { "
+        "$items = array("
+        "array('Classic Cotton Hoodie', 'HD-101', '54.00', 18), "
+        "array('Merino Crewneck Sweater', 'SW-204', '89.00', 4), "
+        "array('Canvas Utility Tote', 'BG-309', '32.00', 42), "
+        "array('Insulated Travel Mug', 'MG-412', '28.00', 7), "
+        "array('Slim Chino Trousers', 'PT-515', '68.00', 25), "
+        "array('Leather Card Wallet', 'WL-618', '45.00', 3), "
+        "array('Heavyweight Tee Pack', 'TS-721', '38.00', 60), "
+        "array('Waterproof Trail Jacket', 'JK-824', '129.00', 9)"
+        "); "
+        "foreach ($items as $it) { "
+        "$p = new WC_Product_Simple(); "
+        "$p->set_name($it[0]); $p->set_sku($it[1]); $p->set_regular_price($it[2]); "
+        "$p->set_manage_stock(true); $p->set_stock_quantity($it[3]); "
+        "$p->set_stock_status('instock'); $p->set_status('publish'); $p->save(); "
+        "} } ?>"
+    )
+    blueprint = {
+        "landingPage": "/wp-admin/admin.php?page=tallyman",
+        "preferredVersions": {"php": "8.2", "wp": "latest"},
+        "steps": [
+            {"step": "login", "username": "admin", "password": "password"},
+            {
+                "step": "installPlugin",
+                "pluginData": {"resource": "wordpress.org/plugins", "slug": "woocommerce"},
+                "options": {"activate": True},
+            },
+            {
+                "step": "installPlugin",
+                "pluginData": {"resource": "wordpress.org/plugins", "slug": "tallyman"},
+                "options": {"activate": True},
+            },
+            {"step": "runPHP", "code": seed_php},
+        ],
+    }
+    encoded = urllib.parse.quote(json.dumps(blueprint, separators=(",", ":")))
+    return f"https://playground.wordpress.net/?mode=seamless#{encoded}"
 
 CURSOR_JS = """
 (() => {
@@ -136,7 +176,7 @@ def main():
         rec_t0 = time.time()
 
         print("Loading WordPress Playground + Tallyman...", flush=True)
-        page.goto(PLAYGROUND_URL, wait_until="domcontentloaded", timeout=120000)
+        page.goto(build_playground_url(), wait_until="domcontentloaded", timeout=120000)
 
         # Wait for WordPress admin + Tallyman to actually finish booting
         wp_frame = page.main_frame
@@ -145,18 +185,30 @@ def main():
         deadline = boot_start + 180
         last_log = 0.0
 
+        redirected_from_woo = False
         while time.time() < deadline:
             wp_frame = get_wp_frame(page)
-            try:
-                body = wp_frame.locator("#wpbody-content").first
-                if body.is_visible(timeout=1500):
-                    txt = (body.inner_text(timeout=1500) or "").strip()
-                    if len(txt) > 40:
-                        loaded = True
-                        print(f"WordPress + Tallyman ready in {time.time() - boot_start:.1f}s ({wp_frame.url})", flush=True)
-                        break
-            except Exception:
-                pass
+            frame_url = wp_frame.url or ""
+            if ("wc-admin" in frame_url or "setup-wizard" in frame_url) and not redirected_from_woo:
+                redirected_from_woo = True
+                try:
+                    wp_frame.evaluate("window.location.href = '/wp-admin/admin.php?page=tallyman';")
+                except Exception:
+                    pass
+                time.sleep(2.0)
+                continue
+
+            if "page=tallyman" in frame_url:
+                try:
+                    body = wp_frame.locator("#wpbody-content").first
+                    if body.is_visible(timeout=1500):
+                        txt = (body.inner_text(timeout=1500) or "").strip()
+                        if len(txt) > 40:
+                            loaded = True
+                            print(f"WordPress + Tallyman ready in {time.time() - boot_start:.1f}s ({frame_url})", flush=True)
+                            break
+                except Exception:
+                    pass
 
             elapsed = time.time() - boot_start
             if elapsed - last_log >= 10.0:
