@@ -20,7 +20,7 @@ def run_step(script_name):
 
 
 def deps_installed():
-    for mod in ("playwright", "edge_tts", "cv2", "numpy"):
+    for mod in ("playwright", "chatterbox", "cv2", "numpy"):
         if importlib.util.find_spec(mod) is None:
             return False
     if shutil.which("php") is None or shutil.which("ffmpeg") is None:
