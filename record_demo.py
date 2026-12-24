@@ -14,8 +14,8 @@ VIEW_H = 720
 # WordPress Playground URL with WooCommerce + Tallyman pre-installed
 PLAYGROUND_URL = (
     "https://playground.wordpress.net/"
-    "?plugin=woocommerce&plugin=tallyman"
-    "&url=/wp-admin/admin.php?page=tallyman"
+    "?mode=seamless&plugin=woocommerce&plugin=tallyman"
+    "&url=%2Fwp-admin%2Fadmin.php%3Fpage%3Dtallyman"
 )
 
 CURSOR_JS = """
@@ -138,18 +138,38 @@ def main():
         print("Loading WordPress Playground + Tallyman...", flush=True)
         page.goto(PLAYGROUND_URL, wait_until="domcontentloaded", timeout=120000)
 
-        # Wait for WordPress admin iframe to finish booting
+        # Wait for WordPress admin + Tallyman to actually finish booting
         wp_frame = page.main_frame
-        deadline = time.time() + 90
+        loaded = False
+        boot_start = time.time()
+        deadline = boot_start + 180
+        last_log = 0.0
+
         while time.time() < deadline:
             wp_frame = get_wp_frame(page)
-            if wp_frame != page.main_frame:
-                try:
-                    if wp_frame.locator("#wpbody-content, .wrap").first.is_visible(timeout=2000):
+            try:
+                body = wp_frame.locator("#wpbody-content").first
+                if body.is_visible(timeout=1500):
+                    txt = (body.inner_text(timeout=1500) or "").strip()
+                    if len(txt) > 40:
+                        loaded = True
+                        print(f"WordPress + Tallyman ready in {time.time() - boot_start:.1f}s ({wp_frame.url})", flush=True)
                         break
-                except Exception:
-                    pass
-            time.sleep(1.0)
+            except Exception:
+                pass
+
+            elapsed = time.time() - boot_start
+            if elapsed - last_log >= 10.0:
+                print(f"  Still booting WordPress + WooCommerce + Tallyman... ({elapsed:.0f}s)", flush=True)
+                last_log = elapsed
+            time.sleep(1.5)
+
+        if not loaded:
+            debug_png = os.path.join(REC_DIR, "debug_boot_failed.png")
+            page.screenshot(path=debug_png)
+            context.close()
+            browser.close()
+            raise RuntimeError(f"WordPress Playground did not finish loading within 180s. Saved screenshot to {debug_png}")
 
         time.sleep(2.5)
         inject_cursor(wp_frame)
