@@ -22,10 +22,18 @@ def main():
     except subprocess.CalledProcessError:
         print("Warning: install-deps failed (usually already satisfied on Kaggle). Continuing...", flush=True)
 
-    # Verify FFmpeg is available
+    # Verify FFmpeg and PHP (for local WordPress + SQLite) are available
+    apt_pkgs = []
     if shutil.which("ffmpeg") is None:
+        apt_pkgs.append("ffmpeg")
+    if shutil.which("php") is None:
+        apt_pkgs.extend([
+            "php-cli", "php-sqlite3", "php-xml", "php-mbstring",
+            "php-zip", "php-curl", "php-gd", "php-intl", "unzip",
+        ])
+    if apt_pkgs:
         run(["apt-get", "update", "-qq"])
-        run(["apt-get", "install", "-y", "-qq", "ffmpeg"])
+        run(["apt-get", "install", "-y", "-qq"] + apt_pkgs)
 
     print("Environment setup complete.", flush=True)
 
