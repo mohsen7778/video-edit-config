@@ -482,15 +482,16 @@ def main():
             s2_t0 = time.time()
             s2_budget = scene_budget("02_inline", 18.0)
             inject_cursor(page)
-            inputs = page.locator("table tbody input[type='number'], table tbody input[type='text']")
+            inputs = page.locator(".sl-stock-input")
             edited = 0
             try:
                 count = min(inputs.count(), 4)
-                new_vals = ["24", "12", "50", "15"]
+                new_vals = ["+6", "+8", "-3", "+10"]
                 for i in range(count):
                     inp = inputs.nth(i)
                     if not inp.is_visible(timeout=1000):
                         continue
+                    inp.scroll_into_view_if_needed()
                     box = inp.bounding_box()
                     if box:
                         cx = box["x"] + box["width"] / 2.0
@@ -498,7 +499,7 @@ def main():
                         move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.35, zoom=1.45)
                         page.keyboard.press("Control+A")
                         page.keyboard.type(new_vals[i % len(new_vals)], delay=70)
-                        page.keyboard.press("Tab")
+                        page.keyboard.press("Enter")
                         edited += 1
                         time.sleep(0.8)
             except Exception as e:
