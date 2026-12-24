@@ -1,6 +1,7 @@
 import argparse
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 
@@ -22,6 +23,8 @@ def deps_installed():
     for mod in ("playwright", "edge_tts", "cv2", "numpy"):
         if importlib.util.find_spec(mod) is None:
             return False
+    if shutil.which("php") is None or shutil.which("ffmpeg") is None:
+        return False
     return True
 
 
