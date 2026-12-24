@@ -492,16 +492,17 @@ def main():
                     if not inp.is_visible(timeout=1000):
                         continue
                     inp.scroll_into_view_if_needed()
+                    time.sleep(0.25)
                     box = inp.bounding_box()
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.35, zoom=1.45)
+                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.45, zoom=1.45)
+                        inp.focus()
                         page.keyboard.press("Control+A")
-                        page.keyboard.type(new_vals[i % len(new_vals)], delay=70)
-                        page.keyboard.press("Enter")
+                        page.keyboard.type(new_vals[i % len(new_vals)], delay=90)
                         edited += 1
-                        time.sleep(0.8)
+                        time.sleep(0.95)
             except Exception as e:
                 print(f"  [02_inline] Input edit error: {e}", flush=True)
             print(f"  [02_inline] Edited {edited} inline cells", flush=True)
