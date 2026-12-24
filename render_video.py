@@ -27,24 +27,30 @@ OUTRO_TAIL = 1.20
 
 # Camera & Zoom settings
 ZOOM_ENABLED = True
-ZOOM_RAMP_SEC = 0.65            # Smooth ease-in / ease-out duration
+ZOOM_RAMP_SEC = 0.80            # Smooth ease-in / ease-out duration
 ZOOM_STRENGTH_MULTIPLIER = 1.0  # >1.0 for tighter zoom, <1.0 for subtler zoom
 
 # Optional: override recorded zoom_plan.json for any specific scene
+# Times are in final-video seconds, relative to the scene start
 # Example: "01_hook": [{"t_start": 1.4, "t_end": 4.9, "zoom": 1.25, "cx": 0.5, "cy": 0.45}]
 SCENE_ZOOM_OVERRIDES = {}
 
 # Captions
 CAPTIONS_ENABLED = True
 CAP_FONT_NAME = "DejaVu Sans"
-CAP_FONT_SIZE = 36
+CAP_FONT_SIZE = 40
 CAP_BOLD = 1
 CAP_MARGIN_LR = 120
 CAP_MARGIN_V = 34
 CAP_PRIMARY_COLOR = "&H00FFFFFF"
 CAP_OUTLINE_COLOR = "&H0007090F"
 CAP_BACK_COLOR = "&H8C07090F"
-CAP_OUTLINE_WIDTH = 12
+CAP_OUTLINE_WIDTH = 2
+
+# Stage: the recording floats in a rounded window, captions sit below it
+STAGE_W, STAGE_H = 1664, 936
+STAGE_X, STAGE_Y = (OUT_W - STAGE_W) // 2, 36
+STAGE_RADIUS = 18
 
 # Outro card
 OUTRO = {
@@ -238,9 +244,8 @@ def camera_at(t, events):
     if not ZOOM_ENABLED or not events:
         return 1.0, 0.5, 0.5
 
-    best_w = 0.0
     z, cx, cy = 1.0, 0.5, 0.5
-    for ev in events:
+    for ev in sorted(events, key=lambda e: float(e["t_start"])):
         ts, te = float(ev["t_start"]), float(ev["t_end"])
         if t < ts - ZOOM_RAMP_SEC or t > te + ZOOM_RAMP_SEC:
             continue
@@ -251,17 +256,37 @@ def camera_at(t, events):
         else:
             w = 1.0 - smoothstep((t - te) / max(0.01, ZOOM_RAMP_SEC))
 
-        if w > best_w:
-            best_w = w
-            target_z = 1.0 + (float(ev["zoom"]) - 1.0) * ZOOM_STRENGTH_MULTIPLIER
-            z = 1.0 + (target_z - 1.0) * w
-            cx = 0.5 + (float(ev["cx"]) - 0.5) * w
-            cy = 0.5 + (float(ev["cy"]) - 0.5) * w
+        # Blend from the current camera position so back-to-back zooms never jump
+        target_z = 1.0 + (float(ev["zoom"]) - 1.0) * ZOOM_STRENGTH_MULTIPLIER
+        z += (target_z - z) * w
+        cx += (float(ev["cx"]) - cx) * w
+        cy += (float(ev["cy"]) - cy) * w
 
     return max(1.0, z), cx, cy
 
 
+def build_stage():
+    top = np.array([34, 22, 16], np.float32)     # BGR
+    bottom = np.array([15, 9, 7], np.float32)
+    ramp = np.linspace(0, 1, OUT_H, dtype=np.float32)[:, None, None]
+    bg = np.repeat(top * (1 - ramp) + bottom * ramp, OUT_W, axis=1)
+
+    x, y, w, h, r = STAGE_X, STAGE_Y, STAGE_W, STAGE_H, STAGE_RADIUS
+    mask = np.zeros((OUT_H, OUT_W), np.uint8)
+    cv2.rectangle(mask, (x + r, y), (x + w - r - 1, y + h - 1), 255, -1)
+    cv2.rectangle(mask, (x, y + r), (x + w - 1, y + h - r - 1), 255, -1)
+    for px in (x + r, x + w - r - 1):
+        for py in (y + r, y + h - r - 1):
+            cv2.circle(mask, (px, py), r, 255, -1, cv2.LINE_AA)
+
+    shadow = cv2.GaussianBlur(np.roll(mask, 18, axis=0), (0, 0), 28)
+    bg *= 1.0 - 0.6 * (shadow.astype(np.float32) / 255.0)[..., None]
+    alpha = mask[y:y + h, x:x + w].astype(np.uint16)[..., None]
+    return bg.astype(np.uint8), alpha
+
+
 def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active_w, active_h):
+    bg, alpha = build_stage()
     cap = cv2.VideoCapture(src_clip)
     total_frames = int(round(target_dur * FPS))
 
@@ -274,7 +299,7 @@ def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active
         "-map", "0:v:0", "-map", "1:a:0",
         "-af", f"apad=pad_dur={PAD_BETWEEN_SCENES},atrim=0:{target_dur:.3f}",
         "-t", f"{target_dur:.3f}",
-        "-c:v", "libx264", "-preset", PRESET, "-crf", CRF, "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", PRESET, "-crf", "12", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
         out_clip,
     ]
@@ -296,13 +321,16 @@ def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active
         x0 = max(0.0, min(active_w - crop_w, cx * active_w - crop_w / 2.0))
         y0 = max(0.0, min(active_h - crop_h, cy * active_h - crop_h / 2.0))
 
-        ix0, iy0 = int(round(x0)), int(round(y0))
-        ix1 = min(active_w, ix0 + int(round(crop_w)))
-        iy1 = min(active_h, iy0 + int(round(crop_h)))
-        cropped = src[iy0:iy1, ix0:ix1]
+        # Sub-pixel crop and scale (integer cropping makes zooms shake)
+        sx, sy = STAGE_W / crop_w, STAGE_H / crop_h
+        matrix = np.float32([[sx, 0, -x0 * sx], [0, sy, -y0 * sy]])
+        view = cv2.warpAffine(src, matrix, (STAGE_W, STAGE_H),
+                              flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
 
-        resized = cv2.resize(cropped, (OUT_W, OUT_H), interpolation=cv2.INTER_LANCZOS4)
-        proc.stdin.write(resized.tobytes())
+        out = bg.copy()
+        roi = out[STAGE_Y:STAGE_Y + STAGE_H, STAGE_X:STAGE_X + STAGE_W]
+        roi[:] = ((view.astype(np.uint16) * alpha + roi.astype(np.uint16) * (255 - alpha)) // 255).astype(np.uint8)
+        proc.stdin.write(out.tobytes())
 
     cap.release()
     proc.stdin.close()
@@ -345,7 +373,8 @@ def main():
             target_dur = audio_dur + PAD_BETWEEN_SCENES
             m = marks[name]
             rec_dur = float(m["recorded_dur"])
-            pts_factor = target_dur / rec_dur
+            # Never slow footage by more than 10%; hold the last frame instead
+            pts_factor = min(1.10, target_dur / rec_dur)
 
             conformed = os.path.join(BUILD_DIR, f"conformed_{name}.mp4")
             subprocess.run([
@@ -354,13 +383,19 @@ def main():
                 "-t", f"{rec_dur:.3f}",
                 "-i", raw_video,
                 "-an",
-                "-vf", f"setpts={pts_factor:.6f}*PTS,fps={FPS},format=yuv420p",
+                "-vf", f"setpts={pts_factor:.6f}*PTS,tpad=stop_mode=clone:stop_duration={target_dur:.3f},fps={FPS},format=yuv420p",
                 "-t", f"{target_dur:.3f}",
                 "-c:v", "libx264", "-preset", "fast", "-crf", "14",
                 conformed,
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-            events = SCENE_ZOOM_OVERRIDES.get(name, zoom_plan.get(name, []))
+            if name in SCENE_ZOOM_OVERRIDES:
+                events = SCENE_ZOOM_OVERRIDES[name]
+            else:
+                events = [
+                    dict(ev, t_start=float(ev["t_start"]) * pts_factor, t_end=float(ev["t_end"]) * pts_factor)
+                    for ev in zoom_plan.get(name, [])
+                ]
             render_zoomed_scene(conformed, wav_path, clip_out, events, target_dur, active_w, active_h)
         else:
             target_dur = audio_dur + OUTRO_TAIL
@@ -410,7 +445,7 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,{CAP_FONT_NAME},{CAP_FONT_SIZE},{CAP_PRIMARY_COLOR},&H000000FF,{CAP_OUTLINE_COLOR},{CAP_BACK_COLOR},{CAP_BOLD},0,0,0,100,100,0,0,3,{CAP_OUTLINE_WIDTH},0,2,{CAP_MARGIN_LR},{CAP_MARGIN_LR},{CAP_MARGIN_V},1
+Style: Default,{CAP_FONT_NAME},{CAP_FONT_SIZE},{CAP_PRIMARY_COLOR},&H000000FF,{CAP_OUTLINE_COLOR},{CAP_BACK_COLOR},{CAP_BOLD},0,0,0,100,100,0,0,1,{CAP_OUTLINE_WIDTH},0,2,{CAP_MARGIN_LR},{CAP_MARGIN_LR},{CAP_MARGIN_V},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
