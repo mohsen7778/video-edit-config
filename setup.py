@@ -12,7 +12,7 @@ def main():
     # Install Python dependencies
     run([
         sys.executable, "-m", "pip", "install", "-q", "--upgrade",
-        "playwright", "edge-tts", "opencv-python-headless", "numpy",
+        "playwright", "chatterbox-tts", "opencv-python-headless", "numpy",
     ])
 
     # Install Chromium and system libraries for headless recording & outro rendering
