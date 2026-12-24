@@ -12,7 +12,7 @@ WORK_DIR = "/kaggle/working/tallyman_demo"
 REC_DIR = os.path.join(WORK_DIR, "raw_recording_v2")
 AUDIO_DIR = os.path.join(WORK_DIR, "audio")
 WP_DIR = "/kaggle/working/wp_site"
-WP_PORT = 8888
+WP_PORT = 18888
 WP_URL = f"http://127.0.0.1:{WP_PORT}"
 
 VIEW_W = 1280
@@ -72,6 +72,13 @@ def download_and_extract(url, dest_dir, label):
 def setup_local_wordpress():
     marker = os.path.join(WP_DIR, ".tallyman_ready")
     if os.path.isfile(marker):
+        cfg_path = os.path.join(WP_DIR, "wp-config.php")
+        if os.path.isfile(cfg_path):
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = f.read()
+            if "127.0.0.1:8888" in cfg:
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    f.write(cfg.replace("127.0.0.1:8888", f"127.0.0.1:{WP_PORT}"))
         print("Local WordPress + WooCommerce + Tallyman already installed.", flush=True)
         return
 
@@ -208,13 +215,17 @@ echo "BOOTSTRAP_OK\\n";
 
 
 def start_php_server():
+    log_path = os.path.join(REC_DIR, "php_server.log")
+    log_f = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
         ["php", "-d", "memory_limit=512M", "-S", f"127.0.0.1:{WP_PORT}", "-t", WP_DIR],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_f,
+        stderr=log_f,
     )
     deadline = time.time() + 20
     while time.time() < deadline:
+        if proc.poll() is not None:
+            break
         try:
             with urllib.request.urlopen(f"{WP_URL}/wp-login.php", timeout=2) as r:
                 if r.status == 200:
@@ -222,7 +233,10 @@ def start_php_server():
         except Exception:
             time.sleep(0.4)
     proc.terminate()
-    raise RuntimeError("Local PHP server failed to start on port 8888.")
+    log_f.close()
+    with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
+        err_log = f.read().strip()
+    raise RuntimeError(f"Local PHP server failed to start on port {WP_PORT}. Log:\n{err_log}")
 
 
 def inject_cursor(page):
