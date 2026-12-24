@@ -385,7 +385,9 @@ def click_first_visible(page, recorder, scene, selectors, wait_after=1.2, zoom=1
     for sel in selectors:
         loc = page.locator(sel).first
         try:
-            if loc.is_visible(timeout=1200):
+            if loc.is_visible(timeout=1500):
+                loc.scroll_into_view_if_needed()
+                time.sleep(0.35)
                 box = loc.bounding_box()
                 if box:
                     cx = box["x"] + box["width"] / 2.0
@@ -499,10 +501,12 @@ def main():
             s3_budget = scene_budget("03_batch", 20.0)
             inject_cursor(page)
 
-            # Select a reason tag so the Audit Ledger shows it
+            # Scroll batch bar into view and select a reason tag
             reason_sel = page.locator("#sl-batch-reason")
             try:
                 if reason_sel.is_visible(timeout=2000):
+                    reason_sel.scroll_into_view_if_needed()
+                    time.sleep(0.35)
                     box = reason_sel.bounding_box()
                     if box:
                         move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=False, wait_after=0.4, zoom=1.40)
@@ -512,13 +516,23 @@ def main():
             except Exception as e:
                 print(f"  [03_batch] Reason select error: {e}", flush=True)
 
-            # Click the real Tallyman commit button (#sl-batch-commit, text changes to "Update Stock (N)")
+            # Click the real Tallyman commit button (#sl-batch-commit) and verify batch bar closes
             click_first_visible(
                 page, recorder, "03_batch",
                 ["#sl-batch-commit"],
-                wait_after=2.2, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
+                wait_after=1.8, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
             )
+            try:
+                if page.locator("#sl-batch-bar:not(.is-hidden)").is_visible(timeout=1000):
+                    page.locator("#sl-batch-commit").click()
+                    print("  [03_batch] Triggered direct fallback click on #sl-batch-commit", flush=True)
+                page.locator("#sl-batch-bar.is-hidden").wait_for(state="attached", timeout=6000)
+                print("  [03_batch] Verified: Batch committed and saved to Audit Ledger", flush=True)
+            except Exception as e:
+                print(f"  [03_batch] WARNING: Batch bar still visible after commit: {e}", flush=True)
 
+            page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
+            time.sleep(0.6)
             glide_through_budget(page, recorder, "03_batch", s3_t0, s3_budget, [
                 (960, 340, 1.18),
                 (760, 520, 1.22),
@@ -530,6 +544,8 @@ def main():
             # --- Scene 4: Audit History Ledger ---
             s4_t0 = time.time()
             s4_budget = scene_budget("04_ledger", 16.0)
+            page.evaluate("window.scrollTo(0, 0)")
+            time.sleep(0.3)
             click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=1.6, zoom=1.22, label="Audit Ledger tab")
             inject_cursor(page)
             glide_through_budget(page, recorder, "04_ledger", s4_t0, s4_budget, [
