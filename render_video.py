@@ -318,10 +318,9 @@ def bt709_encode_flags(crf, preset=PRESET, final=False):
 
 def detect_active_box(raw_video, start_sec, rec_dur=3.0):
     cap = cv2.VideoCapture(raw_video)
-    offsets = [0.35, min(1.2, rec_dur * 0.45), min(2.2, rec_dur * 0.75)]
-    max_w, max_h = 0, 0
+    offsets = [0.4, min(1.2, rec_dur * 0.45), min(2.2, rec_dur * 0.75)]
+    boxes = []
     frame_w, frame_h = 0, 0
-    got_any = False
 
     for off in offsets:
         t_sec = start_sec + max(0.05, min(off, max(0.1, rec_dur - 0.1)))
@@ -329,32 +328,51 @@ def detect_active_box(raw_video, start_sec, rec_dur=3.0):
         ret, sample = cap.read()
         if not ret or sample is None:
             continue
-        got_any = True
         frame_h, frame_w = sample.shape[:2]
-        pad_color = sample[-10, -10].astype(np.int16)
-        diff = np.abs(sample.astype(np.int16) - pad_color).sum(axis=2)
-        ys, xs = np.where(diff > 12)
-        if xs.size == 0 or ys.size == 0:
-            max_w = max(max_w, frame_w)
-            max_h = max(max_h, frame_h)
-        else:
-            max_w = max(max_w, int(xs.max()) + 1)
-            max_h = max(max_h, int(ys.max()) + 1)
+
+        # Use median of bottom-right 20x20 patch to ignore VP9 compression noise
+        pad_color = np.median(sample[-20:, -20:], axis=(0, 1)).astype(np.int16)
+        diff = np.abs(sample.astype(np.int16) - pad_color).sum(axis=2) > 12
+
+        # Require >=0.5% of pixels in a row/col to differ from padding (preserves dark sidebars, ignores speckles)
+        active_cols = np.where(diff.mean(axis=0) > 0.005)[0]
+        active_rows = np.where(diff.mean(axis=1) > 0.005)[0]
+        if active_cols.size >= 32 and active_rows.size >= 32:
+            boxes.append((
+                int(active_cols[0]),
+                int(active_rows[0]),
+                int(active_cols[-1]) + 1,
+                int(active_rows[-1]) + 1,
+            ))
 
     cap.release()
-    if not got_any:
+    if frame_w == 0 or frame_h == 0:
         raise RuntimeError(f"Could not read sample frame from {raw_video}")
 
-    active_w = max_w or frame_w
-    active_h = max_h or frame_h
+    if boxes:
+        ax0 = int(round(float(np.median([b[0] for b in boxes]))))
+        ay0 = int(round(float(np.median([b[1] for b in boxes]))))
+        ax1 = int(round(float(np.median([b[2] for b in boxes]))))
+        ay1 = int(round(float(np.median([b[3] for b in boxes]))))
+    else:
+        ax0, ay0, ax1, ay1 = 0, 0, frame_w, frame_h
+
+    if ax0 <= 12:
+        ax0 = 0
+    if ay0 <= 12:
+        ay0 = 0
+    active_w = max(64, ax1 - ax0)
+    active_h = max(64, ay1 - ay0)
 
     for target_w, target_h in ((1280, 720), (1920, 1080), (2560, 1440)):
-        if abs(active_w - target_w) <= 8 and abs(active_h - target_h) <= 8:
+        if abs(active_w - target_w) <= 12 and abs(active_h - target_h) <= 12:
             active_w, active_h = target_w, target_h
             break
 
-    print(f"Detected active content box: {active_w}x{active_h} (out of {frame_w}x{frame_h})", flush=True)
-    return active_w, active_h
+    active_w = min(active_w, frame_w - ax0)
+    active_h = min(active_h, frame_h - ay0)
+    print(f"Detected active content box: {active_w}x{active_h} at ({ax0},{ay0}) (out of {frame_w}x{frame_h})", flush=True)
+    return ax0, ay0, active_w, active_h
 
 
 # ==============================================================================
@@ -1465,7 +1483,7 @@ def main():
         timings = json.load(f)
 
     first_scene = SCENE_ORDER[0]
-    active_w, active_h = detect_active_box(
+    ax0, ay0, active_w, active_h = detect_active_box(
         raw_video,
         float(marks[first_scene]["start"]),
         float(marks[first_scene].get("recorded_dur", 3.0)),
@@ -1551,6 +1569,7 @@ def main():
                 "-i", raw_video,
                 "-an",
                 "-vf", (
+                    f"crop={active_w}:{active_h}:{ax0}:{ay0},"
                     f"setpts={pts_factor:.6f}*PTS,"
                     f"tpad=stop_mode=clone:stop_duration={info['actual_dur'] + 0.5:.3f},"
                     f"fps={FPS},format=bgr24"
