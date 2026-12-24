@@ -494,46 +494,31 @@ def main():
             marks["02_inline"] = {"start": round(s2_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s2_t0, 3)}
             print(f"Recorded 02_inline ({marks['02_inline']['recorded_dur']:.2f}s)", flush=True)
 
-            # --- Scene 3: Bulk Adjustments & Commit Changes ---
+            # --- Scene 3: Select Reason & Commit Batch (#sl-batch-bar) ---
             s3_t0 = time.time()
             s3_budget = scene_budget("03_batch", 20.0)
             inject_cursor(page)
-            checks = page.locator("table tbody input[type='checkbox']")
-            try:
-                ccount = min(checks.count(), 3)
-                for i in range(ccount):
-                    box = checks.nth(i).bounding_box()
-                    if box:
-                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=True, wait_after=0.55, zoom=1.42)
-            except Exception as e:
-                print(f"  [03_batch] Checkbox error: {e}", flush=True)
 
-            # Click Commit Changes / Save Changes / Apply so the Audit Ledger records the update
-            committed = click_first_visible(
+            # Select a reason tag so the Audit Ledger shows it
+            reason_sel = page.locator("#sl-batch-reason")
+            try:
+                if reason_sel.is_visible(timeout=2000):
+                    box = reason_sel.bounding_box()
+                    if box:
+                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=False, wait_after=0.4, zoom=1.40)
+                    reason_sel.select_option("Restock")
+                    print("  [03_batch] Selected batch reason: Restock", flush=True)
+                    time.sleep(0.8)
+            except Exception as e:
+                print(f"  [03_batch] Reason select error: {e}", flush=True)
+
+            # Click the real Tallyman commit button (#sl-batch-commit, text changes to "Update Stock (N)")
+            click_first_visible(
                 page, recorder, "03_batch",
-                [
-                    "button:has-text('Commit Changes')",
-                    "button:has-text('Commit')",
-                    "button:has-text('Save Changes')",
-                    "button:has-text('Apply Changes')",
-                    "button:has-text('Save')",
-                    "button:has-text('Apply')",
-                    "input[type='submit'][value*='Commit' i]",
-                    "input[type='submit'][value*='Save' i]",
-                ],
-                wait_after=1.5, zoom=1.42, label="Commit Changes button",
+                ["#sl-batch-commit"],
+                wait_after=2.2, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
             )
-            if committed:
-                # If a confirmation modal/button appears, confirm it
-                click_first_visible(
-                    page, recorder, "03_batch",
-                    [
-                        "button:has-text('Confirm')",
-                        "button:has-text('Yes')",
-                        ".modal button.button-primary",
-                    ],
-                    wait_after=1.8, zoom=1.35, label="Confirm modal (optional)",
-                )
+
             glide_through_budget(page, recorder, "03_batch", s3_t0, s3_budget, [
                 (960, 340, 1.18),
                 (760, 520, 1.22),
@@ -545,9 +530,8 @@ def main():
             # --- Scene 4: Audit History Ledger ---
             s4_t0 = time.time()
             s4_budget = scene_budget("04_ledger", 16.0)
-            click_tab_by_text(page, recorder, "04_ledger", ["Ledger", "History", "Audit", "Log"])
+            click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=1.6, zoom=1.22, label="Audit Ledger tab")
             inject_cursor(page)
-            time.sleep(1.0)
             glide_through_budget(page, recorder, "04_ledger", s4_t0, s4_budget, [
                 (640, 380, 1.32),
                 (1180, 420, 1.32),
@@ -560,9 +544,8 @@ def main():
             # --- Scene 5: Reorder Forecasting / Planner ---
             s5_t0 = time.time()
             s5_budget = scene_budget("05_planner", 16.0)
-            click_tab_by_text(page, recorder, "05_planner", ["Forecast", "Planner", "Reorder"])
+            click_first_visible(page, recorder, "05_planner", ["button.sl-tab[data-tab='planner']"], wait_after=1.6, zoom=1.22, label="Smart Planner tab")
             inject_cursor(page)
-            time.sleep(1.0)
             glide_through_budget(page, recorder, "05_planner", s5_t0, s5_budget, [
                 (680, 400, 1.32),
                 (1240, 440, 1.32),
@@ -575,9 +558,9 @@ def main():
             # --- Scene 6: Instant Search & Filters ---
             s6_t0 = time.time()
             s6_budget = scene_budget("06_filters", 13.0)
-            click_tab_by_text(page, recorder, "06_filters", ["Inventory", "Stock", "Products"])
+            click_first_visible(page, recorder, "06_filters", ["button.sl-tab[data-tab='grid']"], wait_after=1.4, zoom=1.20, label="Stock Grid tab")
             inject_cursor(page)
-            search_box = page.locator("input[type='search'], input[placeholder*='Search' i]").first
+            search_box = page.locator("#sl-search").first
             try:
                 if search_box.is_visible(timeout=2000):
                     box = search_box.bounding_box()
