@@ -226,6 +226,12 @@ if (!class_exists('WC_Product_Simple')) {{
     exit(1);
 }}
 
+// Enable pretty permalinks so /wp-json/tallyman/v1/... works cleanly with query params
+if (get_option('permalink_structure') !== '/%postname%/') {{
+    update_option('permalink_structure', '/%postname%/');
+    flush_rewrite_rules();
+}}
+
 $counts = wp_count_posts('product');
 $existing = isset($counts->publish) ? intval($counts->publish) : 0;
 $product_ids = array();
@@ -285,10 +291,20 @@ if (empty($orders) && !empty($product_ids)) {{
 
 
 def start_php_server():
+    router_php = os.path.join(WP_DIR, "_router.php")
+    with open(router_php, "w", encoding="utf-8") as f:
+        f.write("""<?php
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+$full = __DIR__ . $path;
+if ($path !== '/' && file_exists($full) && !is_dir($full)) {
+    return false;
+}
+require __DIR__ . '/index.php';
+""")
     log_path = os.path.join(REC_DIR, "php_server.log")
     log_f = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
-        ["php", "-d", "memory_limit=512M", "-S", f"127.0.0.1:{WP_PORT}", "-t", WP_DIR],
+        ["php", "-d", "memory_limit=512M", "-S", f"127.0.0.1:{WP_PORT}", "-t", WP_DIR, router_php],
         stdout=log_f,
         stderr=log_f,
     )
