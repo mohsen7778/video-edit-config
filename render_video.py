@@ -27,8 +27,11 @@ OUTRO_TAIL = 1.20
 
 # Camera & Zoom settings
 ZOOM_ENABLED = True
-ZOOM_RAMP_SEC = 0.80            # Smooth ease-in / ease-out duration
+ZOOM_RAMP_SEC = 0.85            # Smooth ease-in / ease-out duration
 ZOOM_STRENGTH_MULTIPLIER = 1.0  # >1.0 for tighter zoom, <1.0 for subtler zoom
+MAX_ZOOM = 1.32                 # Cap zoom so text stays sharp and UI keeps context
+ZOOM_MERGE_GAP_SEC = 1.20       # Bridge back-to-back zooms instead of bouncing out/in
+CURSOR_TRACKING = True          # Track real cursor in footage so it never leaves frame
 
 # Optional: override recorded zoom_plan.json for any specific scene
 # Times are in final-video seconds, relative to the scene start
@@ -83,7 +86,7 @@ SCENE_ORDER = [
 # ==============================================================================
 def smoothstep(u):
     u = max(0.0, min(1.0, u))
-    return u * u * (3.0 - 2.0 * u)
+    return u * u * u * (u * (6.0 * u - 15.0) + 10.0)
 
 
 def fmt_ass_time(sec):
@@ -240,29 +243,301 @@ with sync_playwright() as p:
     return outro_img_path
 
 
-def camera_at(t, events):
-    if not ZOOM_ENABLED or not events:
-        return 1.0, 0.5, 0.5
+def build_cursor_template():
+    scale = 22.0 / 24.0
+    pts = np.array([
+        [4.0, 3.0],
+        [19.0, 12.0],
+        [12.2, 13.6],
+        [9.4, 20.5],
+    ], dtype=np.float32) * scale + 2.0
+    pts_i = np.round(pts).astype(np.int32)
 
-    z, cx, cy = 1.0, 0.5, 0.5
-    for ev in sorted(events, key=lambda e: float(e["t_start"])):
-        ts, te = float(ev["t_start"]), float(ev["t_end"])
-        if t < ts - ZOOM_RAMP_SEC or t > te + ZOOM_RAMP_SEC:
+    size = 26
+    tpl = np.full((size, size), 200, dtype=np.uint8)
+    mask = np.zeros((size, size), dtype=np.uint8)
+
+    cv2.polylines(tpl, [pts_i], True, 255, thickness=2, lineType=cv2.LINE_AA)
+    cv2.fillPoly(tpl, [pts_i], 24, lineType=cv2.LINE_AA)
+
+    cv2.polylines(mask, [pts_i], True, 255, thickness=2, lineType=cv2.LINE_8)
+    cv2.fillPoly(mask, [pts_i], 255)
+
+    tip_x, tip_y = float(pts[0, 0]), float(pts[0, 1])
+    return tpl, mask, tip_x, tip_y
+
+
+def _match_cursor(gray, tpl, mask, x0=0, y0=0, x1=None, y1=None, motion=None):
+    h, w = gray.shape
+    th, tw = tpl.shape
+    x0 = max(0, int(x0))
+    y0 = max(0, int(y0))
+    x1 = w if x1 is None else min(w, int(x1))
+    y1 = h if y1 is None else min(h, int(y1))
+    if (x1 - x0) < tw + 2 or (y1 - y0) < th + 2:
+        return None
+
+    roi = gray[y0:y1, x0:x1]
+    res = cv2.matchTemplate(roi, tpl, cv2.TM_SQDIFF_NORMED, mask=mask)
+    score = 1.0 - np.clip(np.nan_to_num(res, nan=1.0, posinf=1.0, neginf=1.0), 0.0, 1.0)
+
+    if motion is not None:
+        oy, ox = th // 2, tw // 2
+        m_roi = motion[y0 + oy:y0 + oy + score.shape[0], x0 + ox:x0 + ox + score.shape[1]]
+        score = score * (m_roi > 0).astype(np.float32)
+
+    _, max_val, _, max_loc = cv2.minMaxLoc(score)
+    return float(max_val), float(x0 + max_loc[0]), float(y0 + max_loc[1])
+
+
+def track_cursor_in_clip(src_clip, total_frames, active_w, active_h):
+    if not CURSOR_TRACKING:
+        return None, 0.0
+
+    tpl, mask, tip_x, tip_y = build_cursor_template()
+    th, tw = tpl.shape
+    cap = cv2.VideoCapture(src_clip)
+
+    raw_pos = [None] * total_frames
+    prev_gray = None
+    last_xy = None
+    first_lock_idx = None
+    kernel = np.ones((15, 15), np.uint8)
+
+    for idx in range(total_frames):
+        ret, frame = cap.read()
+        if not ret:
+            if idx > 0:
+                raw_pos[idx] = raw_pos[idx - 1]
             continue
-        if t < ts:
-            w = smoothstep((t - (ts - ZOOM_RAMP_SEC)) / max(0.01, ZOOM_RAMP_SEC))
-        elif t <= te:
-            w = 1.0
+
+        gray = cv2.cvtColor(frame[0:active_h, 0:active_w], cv2.COLOR_BGR2GRAY)
+        motion = None
+        if prev_gray is not None:
+            diff = (cv2.absdiff(gray, prev_gray) > 16).astype(np.uint8)
+            if np.any(diff):
+                motion = cv2.dilate(diff, kernel)
+
+        found = None
+        if last_xy is not None:
+            lx, ly = last_xy
+            bx0, by0 = max(0, int(lx) - 4), max(0, int(ly) - 4)
+            bx1, by1 = min(active_w, int(lx) + tw + 4), min(active_h, int(ly) + th + 4)
+            box_static = (motion is None) or (not np.any(motion[by0:by1, bx0:bx1]))
+            if box_static and prev_gray is not None:
+                found = (1.0, lx, ly)
+            else:
+                local = _match_cursor(gray, tpl, mask, lx - 220, ly - 220, lx + tw + 220, ly + th + 220)
+                if local and local[0] >= 0.70:
+                    found = local
+
+        if found is None and motion is not None:
+            glob = _match_cursor(gray, tpl, mask, motion=motion)
+            if glob and glob[0] >= 0.76:
+                found = glob
+
+        if found is not None:
+            _, fx, fy = found
+            last_xy = (fx, fy)
+            raw_pos[idx] = ((fx + tip_x) / active_w, (fy + tip_y) / active_h)
+            if first_lock_idx is None:
+                first_lock_idx = idx
+
+        prev_gray = gray
+
+    cap.release()
+
+    if first_lock_idx is not None and first_lock_idx > 0:
+        cap = cv2.VideoCapture(src_clip)
+        early_grays = []
+        for idx in range(first_lock_idx):
+            ret, frame = cap.read()
+            if not ret:
+                break
+            early_grays.append(cv2.cvtColor(frame[0:active_h, 0:active_w], cv2.COLOR_BGR2GRAY))
+        cap.release()
+
+        lx = raw_pos[first_lock_idx][0] * active_w - tip_x
+        ly = raw_pos[first_lock_idx][1] * active_h - tip_y
+        for idx in range(len(early_grays) - 1, -1, -1):
+            local = _match_cursor(early_grays[idx], tpl, mask, lx - 160, ly - 160, lx + tw + 160, ly + th + 160)
+            if local and local[0] >= 0.70:
+                _, lx, ly = local
+                raw_pos[idx] = ((lx + tip_x) / active_w, (ly + tip_y) / active_h)
+
+    valid_idx = [i for i, p in enumerate(raw_pos) if p is not None]
+    coverage = len(valid_idx) / max(1, total_frames)
+    if coverage < 0.20:
+        return None, coverage
+
+    xs = np.interp(np.arange(total_frames), valid_idx, [raw_pos[i][0] for i in valid_idx])
+    ys = np.interp(np.arange(total_frames), valid_idx, [raw_pos[i][1] for i in valid_idx])
+    return np.stack([xs, ys], axis=1).astype(np.float32), coverage
+
+
+def smooth_1d(arr, sigma_frames):
+    if sigma_frames <= 0.5 or len(arr) < 3:
+        return arr.copy()
+    k = int(round(sigma_frames * 6)) | 1
+    k = max(3, min(k, len(arr) if len(arr) % 2 == 1 else len(arr) - 1))
+    if k < 3:
+        return arr.copy()
+    out = cv2.GaussianBlur(
+        arr.astype(np.float32).reshape(-1, 1),
+        (1, k),
+        sigma_frames,
+        sigmaY=sigma_frames,
+        borderType=cv2.BORDER_REPLICATE,
+    )
+    return out.reshape(-1)
+
+
+def build_camera_path(total_frames, events, cursor_track):
+    if not ZOOM_ENABLED or not events or total_frames <= 0:
+        return (
+            np.ones(total_frames, dtype=np.float32),
+            np.full(total_frames, 0.5, dtype=np.float32),
+            np.full(total_frames, 0.5, dtype=np.float32),
+        )
+
+    scene_dur = total_frames / float(FPS)
+    sorted_ev = sorted(events, key=lambda e: float(e["t_start"]))
+
+    # Bridge back-to-back events so the camera glides instead of zooming out and back in
+    groups = []
+    for ev in sorted_ev:
+        ts = max(0.0, float(ev["t_start"]))
+        te = min(scene_dur, float(ev["t_end"]))
+        if te - ts < 0.25:
+            continue
+        z_target = 1.0 + (float(ev["zoom"]) - 1.0) * ZOOM_STRENGTH_MULTIPLIER
+        z_target = max(1.0, min(MAX_ZOOM, z_target))
+        item = {
+            "ts": ts,
+            "te": te,
+            "zoom": z_target,
+            "cx": float(ev["cx"]),
+            "cy": float(ev["cy"]),
+        }
+        if groups and (ts - groups[-1][-1]["te"]) <= ZOOM_MERGE_GAP_SEC:
+            groups[-1].append(item)
         else:
-            w = 1.0 - smoothstep((t - te) / max(0.01, ZOOM_RAMP_SEC))
+            groups.append([item])
 
-        # Blend from the current camera position so back-to-back zooms never jump
-        target_z = 1.0 + (float(ev["zoom"]) - 1.0) * ZOOM_STRENGTH_MULTIPLIER
-        z += (target_z - z) * w
-        cx += (float(ev["cx"]) - cx) * w
-        cy += (float(ev["cy"]) - cy) * w
+    z_arr = np.ones(total_frames, dtype=np.float32)
+    fx_arr = np.full(total_frames, 0.5, dtype=np.float32)
+    fy_arr = np.full(total_frames, 0.5, dtype=np.float32)
 
-    return max(1.0, z), cx, cy
+    has_cursor = cursor_track is not None and len(cursor_track) == total_frames
+    if has_cursor:
+        diffs = np.zeros(total_frames, dtype=np.float32)
+        diffs[1:] = np.hypot(
+            cursor_track[1:, 0] - cursor_track[:-1, 0],
+            cursor_track[1:, 1] - cursor_track[:-1, 1],
+        )
+
+    for grp in groups:
+        g_start = grp[0]["ts"]
+        g_end = grp[-1]["te"]
+        g_span = max(0.01, g_end - g_start)
+        ramp_in = min(ZOOM_RAMP_SEC, g_span * 0.35)
+        ramp_out = min(ZOOM_RAMP_SEC, g_span * 0.35)
+
+        ev_use_cursor = []
+        for ev in grp:
+            if not has_cursor:
+                ev_use_cursor.append(False)
+                continue
+            i0 = max(0, int((ev["ts"] - 0.6) * FPS))
+            i1 = min(total_frames, int(ev["te"] * FPS) + 1)
+            ev_use_cursor.append(bool(np.any(diffs[i0:i1] > 0.0025)))
+
+        i_start = max(0, int(g_start * FPS))
+        i_end = min(total_frames, int(np.ceil(g_end * FPS)))
+        for idx in range(i_start, i_end):
+            t = idx / float(FPS)
+            if t < g_start + ramp_in:
+                env = smoothstep((t - g_start) / max(0.01, ramp_in))
+            elif t > g_end - ramp_out:
+                env = 1.0 - smoothstep((t - (g_end - ramp_out)) / max(0.01, ramp_out))
+            else:
+                env = 1.0
+
+            active_k = 0
+            for k, ev in enumerate(grp):
+                if t >= ev["ts"]:
+                    active_k = k
+            ev = grp[active_k]
+            z_arr[idx] = max(z_arr[idx], 1.0 + (ev["zoom"] - 1.0) * env)
+
+            if ev_use_cursor[active_k]:
+                fx_arr[idx] = float(cursor_track[idx, 0])
+                fy_arr[idx] = float(cursor_track[idx, 1])
+            else:
+                fx_arr[idx] = ev["cx"]
+                fy_arr[idx] = ev["cy"]
+
+    # Pre-aim focus during wide 1.0x gaps so zoom-ins never curve sideways
+    if groups:
+        g0_i = max(0, int(groups[0][0]["ts"] * FPS))
+        if g0_i < total_frames:
+            fx_arr[:g0_i] = fx_arr[g0_i]
+            fy_arr[:g0_i] = fy_arr[g0_i]
+        gl_i = min(total_frames, int(np.ceil(groups[-1][-1]["te"] * FPS)))
+        if 0 < gl_i < total_frames:
+            fx_arr[gl_i:] = fx_arr[gl_i - 1]
+            fy_arr[gl_i:] = fy_arr[gl_i - 1]
+        for gi in range(len(groups) - 1):
+            e_i = min(total_frames, int(np.ceil(groups[gi][-1]["te"] * FPS)))
+            s_i = max(0, int(groups[gi + 1][0]["ts"] * FPS))
+            if e_i < s_i and e_i > 0 and s_i < total_frames:
+                mid = (e_i + s_i) // 2
+                fx_arr[e_i:mid] = fx_arr[e_i - 1]
+                fy_arr[e_i:mid] = fy_arr[e_i - 1]
+                fx_arr[mid:s_i] = fx_arr[s_i]
+                fy_arr[mid:s_i] = fy_arr[s_i]
+
+    # Deadzone filter so small cursor jitters never wobble the frame
+    dz_x, dz_y = 0.05, 0.06
+    cx_dz = np.empty(total_frames, dtype=np.float32)
+    cy_dz = np.empty(total_frames, dtype=np.float32)
+    cur_x, cur_y = float(fx_arr[0]), float(fy_arr[0])
+    for i in range(total_frames):
+        dx = float(fx_arr[i]) - cur_x
+        dy = float(fy_arr[i]) - cur_y
+        if abs(dx) > dz_x:
+            cur_x += dx - np.sign(dx) * dz_x
+        if abs(dy) > dz_y:
+            cur_y += dy - np.sign(dy) * dz_y
+        cx_dz[i] = cur_x
+        cy_dz[i] = cur_y
+
+    # Zero-phase Gaussian smoothing for lag-free cinematic glides
+    cx_sm = smooth_1d(cx_dz, sigma_frames=0.38 * FPS)
+    cy_sm = smooth_1d(cy_dz, sigma_frames=0.38 * FPS)
+    z_sm = np.clip(smooth_1d(z_arr, sigma_frames=0.10 * FPS), 1.0, MAX_ZOOM)
+
+    # Hard framing guardrail: keep active cursor inside the inner 58% of zoomed frame
+    if has_cursor:
+        for grp in groups:
+            for ev in grp:
+                i0 = max(0, int(ev["ts"] * FPS))
+                i1 = min(total_frames, int(ev["te"] * FPS))
+                if not np.any(diffs[max(0, i0 - int(0.6 * FPS)):i1 + 1] > 0.0025):
+                    continue
+                for i in range(i0, i1):
+                    z = float(z_sm[i])
+                    if z <= 1.02:
+                        continue
+                    max_off = (0.5 / z) * 0.58
+                    mx, my = float(cursor_track[i, 0]), float(cursor_track[i, 1])
+                    cx_sm[i] = float(np.clip(cx_sm[i], mx - max_off, mx + max_off))
+                    cy_sm[i] = float(np.clip(cy_sm[i], my - max_off, my + max_off))
+
+        cx_sm = smooth_1d(cx_sm, sigma_frames=0.10 * FPS)
+        cy_sm = smooth_1d(cy_sm, sigma_frames=0.10 * FPS)
+
+    return z_sm, cx_sm, cy_sm
 
 
 def build_stage():
@@ -285,10 +560,16 @@ def build_stage():
     return bg.astype(np.uint8), alpha
 
 
-def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active_w, active_h):
+def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active_w, active_h, scene_name=""):
     bg, alpha = build_stage()
-    cap = cv2.VideoCapture(src_clip)
     total_frames = int(round(target_dur * FPS))
+    cursor_track, coverage = track_cursor_in_clip(src_clip, total_frames, active_w, active_h)
+    if CURSOR_TRACKING:
+        status = f"{coverage * 100:.0f}% tracked" if cursor_track is not None else f"fallback ({coverage * 100:.0f}%)"
+        print(f"  [{scene_name}] cursor tracking: {status}", flush=True)
+    z_path, cx_path, cy_path = build_camera_path(total_frames, events, cursor_track)
+
+    cap = cv2.VideoCapture(src_clip)
 
     cmd = [
         "ffmpeg", "-y",
@@ -314,8 +595,9 @@ def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active
             break
 
         src = last_frame
-        t = idx / FPS
-        z, cx, cy = camera_at(t, events)
+        z = float(z_path[idx])
+        cx = float(cx_path[idx])
+        cy = float(cy_path[idx])
         crop_w = active_w / z
         crop_h = active_h / z
         x0 = max(0.0, min(active_w - crop_w, cx * active_w - crop_w / 2.0))
@@ -392,11 +674,8 @@ def main():
             if name in SCENE_ZOOM_OVERRIDES:
                 events = SCENE_ZOOM_OVERRIDES[name]
             else:
-                events = [
-                    dict(ev, t_start=float(ev["t_start"]) * pts_factor, t_end=float(ev["t_end"]) * pts_factor)
-                    for ev in zoom_plan.get(name, [])
-                ]
-            render_zoomed_scene(conformed, wav_path, clip_out, events, target_dur, active_w, active_h)
+                events = zoom_plan.get(name, [])
+            render_zoomed_scene(conformed, wav_path, clip_out, events, target_dur, active_w, active_h, scene_name=name)
         else:
             target_dur = audio_dur + OUTRO_TAIL
             fade_in = float(OUTRO["fade_in_sec"])
