@@ -24,6 +24,7 @@ FINAL_FILENAME = "tallyman_demo_1080p.mp4"
 # Pacing
 PAD_BETWEEN_SCENES = 0.35
 OUTRO_TAIL = 1.20
+XFADE_SEC = 0.40                # Smooth cross-dissolve between scenes
 
 # Camera & Zoom settings
 ZOOM_ENABLED = True
@@ -370,8 +371,29 @@ def track_cursor_in_clip(src_clip, total_frames, active_w, active_h):
     if coverage < 0.20:
         return None, coverage
 
-    xs = np.interp(np.arange(total_frames), valid_idx, [raw_pos[i][0] for i in valid_idx])
-    ys = np.interp(np.arange(total_frames), valid_idx, [raw_pos[i][1] for i in valid_idx])
+    # Reject impossible single-frame teleports (false-positive UI icon matches)
+    clean_idx = [valid_idx[0]]
+    for idx in valid_idx[1:]:
+        prev_i = clean_idx[-1]
+        dt_frames = max(1, idx - prev_i)
+        dist = float(np.hypot(
+            raw_pos[idx][0] - raw_pos[prev_i][0],
+            raw_pos[idx][1] - raw_pos[prev_i][1],
+        ))
+        if dist <= min(0.45, 0.08 * dt_frames + 0.06):
+            clean_idx.append(idx)
+
+    if len(clean_idx) < 2:
+        return None, coverage
+
+    xs = np.interp(np.arange(total_frames), clean_idx, [raw_pos[i][0] for i in clean_idx])
+    ys = np.interp(np.arange(total_frames), clean_idx, [raw_pos[i][1] for i in clean_idx])
+
+    # 5-frame median filter removes any remaining 1-2 frame spikes
+    if total_frames >= 5:
+        xs = cv2.medianBlur(xs.astype(np.float32).reshape(-1, 1), 5).reshape(-1)
+        ys = cv2.medianBlur(ys.astype(np.float32).reshape(-1, 1), 5).reshape(-1)
+
     return np.stack([xs, ys], axis=1).astype(np.float32), coverage
 
 
@@ -403,11 +425,14 @@ def build_camera_path(total_frames, events, cursor_track):
     scene_dur = total_frames / float(FPS)
     sorted_ev = sorted(events, key=lambda e: float(e["t_start"]))
 
+    # Finish zooming out to 1.0x before the cross-dissolve into the next scene
+    safe_end = max(0.5, scene_dur - XFADE_SEC - 0.15)
+
     # Bridge back-to-back events so the camera glides instead of zooming out and back in
     groups = []
     for ev in sorted_ev:
         ts = max(0.0, float(ev["t_start"]))
-        te = min(scene_dur, float(ev["t_end"]))
+        te = min(safe_end, float(ev["t_end"]))
         if te - ts < 0.25:
             continue
         z_target = 1.0 + (float(ev["zoom"]) - 1.0) * ZOOM_STRENGTH_MULTIPLIER
@@ -512,12 +537,12 @@ def build_camera_path(total_frames, events, cursor_track):
         cx_dz[i] = cur_x
         cy_dz[i] = cur_y
 
-    # Zero-phase Gaussian smoothing for lag-free cinematic glides
-    cx_sm = smooth_1d(cx_dz, sigma_frames=0.38 * FPS)
-    cy_sm = smooth_1d(cy_dz, sigma_frames=0.38 * FPS)
-    z_sm = np.clip(smooth_1d(z_arr, sigma_frames=0.10 * FPS), 1.0, MAX_ZOOM)
+    # Zero-phase Gaussian smoothing for lag-free, flicker-free cinematic glides
+    cx_sm = smooth_1d(cx_dz, sigma_frames=0.55 * FPS)
+    cy_sm = smooth_1d(cy_dz, sigma_frames=0.55 * FPS)
+    z_sm = np.clip(smooth_1d(z_arr, sigma_frames=0.28 * FPS), 1.0, MAX_ZOOM)
 
-    # Hard framing guardrail: keep active cursor inside the inner 58% of zoomed frame
+    # Soft framing guardrail: keep active cursor inside the inner 62% of zoomed frame
     if has_cursor:
         for grp in groups:
             for ev in grp:
@@ -529,13 +554,13 @@ def build_camera_path(total_frames, events, cursor_track):
                     z = float(z_sm[i])
                     if z <= 1.02:
                         continue
-                    max_off = (0.5 / z) * 0.58
+                    max_off = (0.5 / z) * 0.62
                     mx, my = float(cursor_track[i, 0]), float(cursor_track[i, 1])
                     cx_sm[i] = float(np.clip(cx_sm[i], mx - max_off, mx + max_off))
                     cy_sm[i] = float(np.clip(cy_sm[i], my - max_off, my + max_off))
 
-        cx_sm = smooth_1d(cx_sm, sigma_frames=0.10 * FPS)
-        cy_sm = smooth_1d(cy_sm, sigma_frames=0.10 * FPS)
+        cx_sm = smooth_1d(cx_sm, sigma_frames=0.24 * FPS)
+        cy_sm = smooth_1d(cy_sm, sigma_frames=0.24 * FPS)
 
     return z_sm, cx_sm, cy_sm
 
@@ -578,7 +603,7 @@ def render_zoomed_scene(src_clip, wav_path, out_clip, events, target_dur, active
         "-i", "-",
         "-i", wav_path,
         "-map", "0:v:0", "-map", "1:a:0",
-        "-af", f"apad=pad_dur={PAD_BETWEEN_SCENES},atrim=0:{target_dur:.3f}",
+        "-af", f"apad=pad_dur={PAD_BETWEEN_SCENES + XFADE_SEC},atrim=0:{target_dur:.3f}",
         "-t", f"{target_dur:.3f}",
         "-c:v", "libx264", "-preset", PRESET, "-crf", "12", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
@@ -638,10 +663,12 @@ def main():
     outro_img_path = render_outro_card(BUILD_DIR)
 
     clip_paths = []
+    clip_durs = []
     ass_events = []
     cursor = 0.0
 
-    for name in SCENE_ORDER:
+    for idx, name in enumerate(SCENE_ORDER):
+        is_last = (idx == len(SCENE_ORDER) - 1)
         wav_path = os.path.join(AUDIO_DIR, f"{name}.wav")
         audio_dur = float(timings[name]["duration"])
         clip_out = os.path.join(BUILD_DIR, f"clip_{name}.mp4")
@@ -652,11 +679,12 @@ def main():
             ass_events.append((t0, t1, cap["text"].replace("\n", " ").strip()))
 
         if name != "06_outro":
-            target_dur = audio_dur + PAD_BETWEEN_SCENES
+            slot_dur = audio_dur + PAD_BETWEEN_SCENES
+            target_dur = slot_dur + (0.0 if is_last else XFADE_SEC)
             m = marks[name]
             rec_dur = float(m["recorded_dur"])
             # Never slow footage by more than 10%; hold the last frame instead
-            pts_factor = min(1.10, target_dur / rec_dur)
+            pts_factor = min(1.10, slot_dur / rec_dur)
 
             conformed = os.path.join(BUILD_DIR, f"conformed_{name}.mp4")
             subprocess.run([
@@ -677,13 +705,13 @@ def main():
                 events = zoom_plan.get(name, [])
             render_zoomed_scene(conformed, wav_path, clip_out, events, target_dur, active_w, active_h, scene_name=name)
         else:
-            target_dur = audio_dur + OUTRO_TAIL
-            fade_in = float(OUTRO["fade_in_sec"])
+            slot_dur = audio_dur + OUTRO_TAIL
+            target_dur = slot_dur
             fade_out = float(OUTRO["fade_out_sec"])
             fade_start = max(0.0, target_dur - fade_out)
             vf = (
                 f"scale={OUT_W}:{OUT_H},fps={FPS},format=yuv420p,"
-                f"fade=t=in:st=0:d={fade_in:.3f},fade=t=out:st={fade_start:.3f}:d={fade_out:.3f}"
+                f"fade=t=out:st={fade_start:.3f}:d={fade_out:.3f}"
             )
             af = f"apad=pad_dur={OUTRO_TAIL},atrim=0:{target_dur:.3f}"
             subprocess.run([
@@ -693,25 +721,54 @@ def main():
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-vf", vf, "-af", af,
                 "-t", f"{target_dur:.3f}",
-                "-c:v", "libx264", "-preset", PRESET, "-crf", CRF,
+                "-c:v", "libx264", "-preset", PRESET, "-crf", "12",
                 "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
                 clip_out,
             ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         clip_paths.append(clip_out)
-        cursor += target_dur
-        print(f"Built {name}: {target_dur:.2f}s (cumulative: {cursor:.2f}s)", flush=True)
-
-    concat_list = os.path.join(BUILD_DIR, "concat.txt")
-    with open(concat_list, "w", encoding="utf-8") as f:
-        for p in clip_paths:
-            f.write(f"file '{p}'\n")
+        clip_durs.append(target_dur)
+        cursor += slot_dur
+        print(f"Built {name}: {slot_dur:.2f}s (cumulative: {cursor:.2f}s)", flush=True)
 
     joined_path = os.path.join(BUILD_DIR, "joined_1080p_nocap.mp4")
-    subprocess.run([
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
-        "-c", "copy", joined_path,
-    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if XFADE_SEC > 0 and len(clip_paths) > 1:
+        ff_cmd = ["ffmpeg", "-y"]
+        for p in clip_paths:
+            ff_cmd.extend(["-i", p])
+
+        v_filters = [f"[{i}:v]settb=AVTB,fps={FPS},format=yuv420p[v{i}]" for i in range(len(clip_paths))]
+        a_filters = []
+        v_cur = "[v0]"
+        a_cur = "[0:a]"
+        offset = clip_durs[0] - XFADE_SEC
+
+        for i in range(1, len(clip_paths)):
+            v_out = "[vout]" if i == len(clip_paths) - 1 else f"[vx{i}]"
+            a_out = "[aout]" if i == len(clip_paths) - 1 else f"[ax{i}]"
+            v_filters.append(f"{v_cur}[v{i}]xfade=transition=fade:duration={XFADE_SEC:.3f}:offset={offset:.3f}{v_out}")
+            a_filters.append(f"{a_cur}[{i}:a]acrossfade=d={XFADE_SEC:.3f}:c1=tri:c2=tri{a_out}")
+            v_cur, a_cur = v_out, a_out
+            offset += clip_durs[i] - XFADE_SEC
+
+        filter_complex = ";".join(v_filters + a_filters)
+        ff_cmd.extend([
+            "-filter_complex", filter_complex,
+            "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", PRESET, "-crf", "14", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            joined_path,
+        ])
+        subprocess.run(ff_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        concat_list = os.path.join(BUILD_DIR, "concat.txt")
+        with open(concat_list, "w", encoding="utf-8") as f:
+            for p in clip_paths:
+                f.write(f"file '{p}'\n")
+        subprocess.run([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
+            "-c", "copy", joined_path,
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     final_path = os.path.join(WORK_DIR, FINAL_FILENAME)
     if CAPTIONS_ENABLED:
