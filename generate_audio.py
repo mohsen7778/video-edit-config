@@ -13,27 +13,31 @@ RATE = "+2%"
 SCENES = [
     (
         "01_hook",
-        "Managing WooCommerce stock one product at a time is slow and error-prone. Meet Tallyman.",
+        "Managing WooCommerce stock one product page at a time is slow, repetitive, and easy to mess up. Meet Tallyman, a fast, native inventory manager built right inside your WordPress admin.",
     ),
     (
-        "02_batch",
-        "Edit quantities, prices, and stock statuses across dozens of products in one fast spreadsheet view. Apply bulk adjustments, preview every change, and save everything in a single click.",
+        "02_inline",
+        "Instead of clicking into dozens of individual products, edit stock quantities, regular prices, and statuses directly in one clean spreadsheet view. Every cell responds immediately, highlighting modified rows so you always know what is staged before anything goes live on your store.",
     ),
     (
-        "03_ledger",
-        "Every stock update is logged automatically in the audit history ledger. See exactly who changed what, when it happened, and why, with zero guesswork.",
+        "03_batch",
+        "Need to update a whole collection at once? Select multiple products, open the bulk adjustment bar, and increase or decrease stock by a fixed amount or percentage. Tallyman lets you preview every single change side by side, then commit the entire batch in one click with zero page reloads.",
     ),
     (
-        "04_planner",
-        "Stay ahead of stockouts with local reorder forecasting. Tallyman calculates daily sales velocity and days of stock left right inside your WordPress admin.",
+        "04_ledger",
+        "Never wonder why a stock count changed. Every manual edit, bulk update, and order deduction is recorded automatically in the audit history ledger. Inspect exactly who changed what, the before and after quantities, and the exact timestamp with complete accountability.",
     ),
     (
-        "05_filters",
-        "Find any SKU, category, or low-stock item in milliseconds with instant filters and keyboard shortcuts.",
+        "05_planner",
+        "Stay ahead of stockouts with built-in local reorder forecasting. Tallyman analyzes your store's order history to calculate daily sales velocity and estimated days of stock left, flagging low-stock products early so you can restock before you lose sales.",
     ),
     (
-        "06_outro",
-        "Tallyman is free on WordPress.org, HPOS compatible, and built with zero tracking. Try the live preview right in your browser today.",
+        "06_filters",
+        "When your catalog grows, finding the right item takes milliseconds. Filter by stock status, category, or low-stock threshold, or type any SKU or product name into the instant search bar.",
+    ),
+    (
+        "07_outro",
+        "Tallyman is free on WordPress.org, fully HPOS compatible, and built with zero external tracking. Install it today and take control of your WooCommerce inventory.",
     ),
 ]
 
