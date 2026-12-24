@@ -1,14 +1,12 @@
-import asyncio
 import json
 import os
-import subprocess
-import edge_tts
+import wave
+import numpy as np
+import torch
+from chatterbox.tts import ChatterboxTTS
 
 WORK_DIR = "/kaggle/working/tallyman_demo"
 AUDIO_DIR = os.path.join(WORK_DIR, "audio")
-
-VOICE = "en-US-AndrewMultilingualNeural"
-RATE = "+2%"
 
 SCENES = [
     (
@@ -42,115 +40,69 @@ SCENES = [
 ]
 
 
-def probe_duration(path):
-    res = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            path,
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    return float(res.stdout.strip())
+def save_wav_pcm16(wav_tensor, sample_rate, out_path):
+    audio = wav_tensor.detach().cpu().float().numpy()
+    if audio.ndim > 1:
+        audio = audio.squeeze()
+    audio = np.clip(audio, -1.0, 1.0)
+    pcm16 = (audio * 32767.0).astype(np.int16)
+
+    with wave.open(out_path, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(int(sample_rate))
+        wf.writeframes(pcm16.tobytes())
+
+    return len(pcm16) / float(sample_rate)
 
 
-def group_words_into_captions(words, max_words=8, max_chars=52):
+def build_captions(text, duration, max_words=9):
+    words = text.split()
     if not words:
         return []
-
+    chunks = [" ".join(words[i : i + max_words]) for i in range(0, len(words), max_words)]
+    total_chars = sum(len(c) for c in chunks) or 1
     captions = []
-    buf = []
-    buf_chars = 0
-
-    for w in words:
-        txt = w["text"].strip()
-        if not txt:
-            continue
-        add_len = len(txt) + (1 if buf else 0)
-        if buf and (len(buf) >= max_words or buf_chars + add_len > max_chars):
-            captions.append({
-                "start": round(buf[0]["start"], 3),
-                "end": round(buf[-1]["end"], 3),
-                "text": " ".join(x["text"] for x in buf),
-            })
-            buf = []
-            buf_chars = 0
-
-        buf.append({"start": w["start"], "end": w["end"], "text": txt})
-        buf_chars += len(txt) + (1 if len(buf) > 1 else 0)
-
-        if txt.endswith((".", "!", "?", ",")) and len(buf) >= 4:
-            captions.append({
-                "start": round(buf[0]["start"], 3),
-                "end": round(buf[-1]["end"], 3),
-                "text": " ".join(x["text"] for x in buf),
-            })
-            buf = []
-            buf_chars = 0
-
-    if buf:
+    cursor = 0.0
+    for idx, chunk in enumerate(chunks):
+        share = (len(chunk) / float(total_chars)) * duration
+        end = duration if idx == len(chunks) - 1 else cursor + share
         captions.append({
-            "start": round(buf[0]["start"], 3),
-            "end": round(buf[-1]["end"], 3),
-            "text": " ".join(x["text"] for x in buf),
+            "start": round(cursor, 3),
+            "end": round(end, 3),
+            "text": chunk,
         })
-
+        cursor = end
     return captions
 
 
-async def synth_scene(name, text):
-    mp3_path = os.path.join(AUDIO_DIR, f"{name}.mp3")
-    wav_path = os.path.join(AUDIO_DIR, f"{name}.wav")
-
-    communicate = edge_tts.Communicate(text, VOICE, rate=RATE)
-    words = []
-
-    with open(mp3_path, "wb") as f:
-        async for chunk in communicate.stream():
-            ctype = chunk.get("type")
-            if ctype == "audio":
-                f.write(chunk["data"])
-            elif ctype == "WordBoundary":
-                start_s = chunk["offset"] / 10_000_000.0
-                dur_s = chunk["duration"] / 10_000_000.0
-                words.append({
-                    "start": start_s,
-                    "end": start_s + dur_s,
-                    "text": chunk["text"],
-                })
-
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-i", mp3_path,
-            "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
-            wav_path,
-        ],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    os.remove(mp3_path)
-
-    dur = probe_duration(wav_path)
-    captions = group_words_into_captions(words)
-    if not captions:
-        captions = [{"start": 0.0, "end": round(dur, 3), "text": text}]
-
-    print(f"Generated {name}.wav ({dur:.2f}s, {len(captions)} captions)", flush=True)
-    return {"duration": round(dur, 3), "captions": captions}
-
-
-async def main():
+def main():
     os.makedirs(AUDIO_DIR, exist_ok=True)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"Loading ChatterboxTTS on {device}...", flush=True)
+    model = ChatterboxTTS.from_pretrained(device=device)
+
     timings = {}
+    total_dur = 0.0
     for name, text in SCENES:
-        timings[name] = await synth_scene(name, text)
+        wav_path = os.path.join(AUDIO_DIR, f"{name}.wav")
+        print(f"Synthesizing {name}...", flush=True)
+        wav = model.generate(text, exaggeration=0.45, cfg_weight=0.5)
+        dur = save_wav_pcm16(wav, model.sr, wav_path)
+        total_dur += dur
+        timings[name] = {
+            "duration": round(dur, 3),
+            "wav": wav_path,
+            "captions": build_captions(text, dur),
+        }
+        print(f"  -> {name}.wav ({dur:.2f}s)", flush=True)
 
     timings_path = os.path.join(AUDIO_DIR, "timings.json")
     with open(timings_path, "w", encoding="utf-8") as f:
         json.dump(timings, f, indent=2)
 
-    print(f"Saved timings to {timings_path}", flush=True)
+    print(f"All {len(SCENES)} scenes generated ({total_dur:.2f}s total).", flush=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
