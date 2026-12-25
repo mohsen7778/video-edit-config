@@ -397,6 +397,25 @@ def glide_through_budget(page, recorder, scene, scene_start, target_dur, waypoin
             time.sleep(min(0.25, rem))
 
 
+def hover_first_visible(page, recorder, scene, selectors, wait_after=0.9, zoom=1.32, label="element"):
+    for sel in selectors:
+        loc = page.locator(sel).first
+        try:
+            if loc.is_visible(timeout=1500):
+                loc.scroll_into_view_if_needed()
+                time.sleep(0.2)
+                box = loc.bounding_box()
+                if box:
+                    cx = box["x"] + box["width"] / 2.0
+                    cy = box["y"] + box["height"] / 2.0
+                    move_and_click(page, recorder, scene, cx, cy, do_click=False, wait_after=wait_after, zoom=zoom)
+                    print(f"  [{scene}] Hovered {label}: {sel}", flush=True)
+                    return True
+        except Exception:
+            continue
+    return False
+
+
 def click_first_visible(page, recorder, scene, selectors, wait_after=1.2, zoom=1.35, label="element"):
     for sel in selectors:
         loc = page.locator(sel).first
