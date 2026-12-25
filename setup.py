@@ -14,6 +14,8 @@ def main():
         sys.executable, "-m", "pip", "install", "-q", "--upgrade",
         "playwright", "chatterbox-tts", "opencv-python-headless", "numpy<2.2",
     ])
+    # Remove mismatched pre-installed torchvision so transformers/chatterbox imports cleanly
+    run([sys.executable, "-m", "pip", "uninstall", "-y", "torchvision"])
 
     # Install Chromium and system libraries for headless recording & outro rendering
     run([sys.executable, "-m", "playwright", "install", "chromium"])
