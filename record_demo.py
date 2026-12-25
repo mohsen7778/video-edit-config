@@ -570,10 +570,9 @@ def main():
 
             context = browser.new_context(
                 viewport={"width": VIEW_W, "height": VIEW_H},
-                device_scale_factor=1.5,
                 storage_state=storage_state,
                 record_video_dir=REC_DIR,
-                record_video_size={"width": int(VIEW_W * 1.5), "height": int(VIEW_H * 1.5)},
+                record_video_size={"width": VIEW_W, "height": VIEW_H},
             )
             page = context.new_page()
             rec_t0 = time.time()
