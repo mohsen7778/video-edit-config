@@ -397,6 +397,12 @@ def glide_through_budget(page, recorder, scene, scene_start, target_dur, waypoin
             time.sleep(min(0.25, rem))
 
 
+def wait_until(scene_start, offset_sec):
+    rem = (scene_start + offset_sec) - time.time()
+    if rem > 0.02:
+        time.sleep(rem)
+
+
 def hover_first_visible(page, recorder, scene, selectors, wait_after=0.9, zoom=1.32, label="element"):
     for sel in selectors:
         loc = page.locator(sel).first
