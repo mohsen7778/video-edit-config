@@ -561,39 +561,44 @@ def main():
 
             # --- Scene 4: Audit History Ledger ---
             s4_t0 = time.time()
-            s4_budget = scene_budget("04_ledger", 16.0)
+            s4_budget = scene_budget("04_ledger", 12.0)
             page.evaluate("window.scrollTo(0, 0)")
             time.sleep(0.3)
-            click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=1.6, zoom=1.22, label="Audit Ledger tab")
+            click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=1.2, zoom=1.22, label="Audit Ledger tab")
             inject_cursor(page)
+            # Guide viewer across before/after change, user details, and batch ID on the top logged row
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(3)"], wait_after=1.2, zoom=1.38, label="Ledger Change")
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(6)"], wait_after=1.2, zoom=1.38, label="Ledger Details")
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(7)"], wait_after=1.2, zoom=1.38, label="Ledger Batch ID")
             glide_through_budget(page, recorder, "04_ledger", s4_t0, s4_budget, [
-                (640, 380, 1.32),
-                (1180, 420, 1.32),
-                (820, 540, 1.28),
-                (960, 460, 1.06),
+                (960, 460, 1.05),
             ])
             marks["04_ledger"] = {"start": round(s4_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s4_t0, 3)}
             print(f"Recorded 04_ledger ({marks['04_ledger']['recorded_dur']:.2f}s)", flush=True)
 
-            # --- Scene 5: Reorder Forecasting / Planner ---
+            # --- Scene 5: Reorder Forecasting / Smart Planner ---
             s5_t0 = time.time()
-            s5_budget = scene_budget("05_planner", 16.0)
-            click_first_visible(page, recorder, "05_planner", ["button.sl-tab[data-tab='planner']"], wait_after=1.6, zoom=1.22, label="Smart Planner tab")
+            s5_budget = scene_budget("05_planner", 12.0)
+            click_first_visible(page, recorder, "05_planner", ["button.sl-tab[data-tab='planner']"], wait_after=1.2, zoom=1.22, label="Smart Planner tab")
             inject_cursor(page)
+            hover_first_visible(page, recorder, "05_planner", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.9, zoom=1.35, label="Velocity column")
+            click_first_visible(page, recorder, "05_planner", ["button:has-text('1.5x Promo')"], wait_after=1.1, zoom=1.36, label="1.5x Promo multiplier")
+            click_first_visible(page, recorder, "05_planner", ["button:has-text('2.0x Peak')"], wait_after=1.1, zoom=1.36, label="2.0x Peak multiplier")
+            hover_first_visible(page, recorder, "05_planner", ["button:has-text('Export Reorder CSV')"], wait_after=1.0, zoom=1.38, label="Export Reorder CSV")
             glide_through_budget(page, recorder, "05_planner", s5_t0, s5_budget, [
-                (680, 400, 1.32),
-                (1240, 440, 1.32),
-                (880, 560, 1.26),
-                (960, 480, 1.06),
+                (960, 480, 1.05),
             ])
             marks["05_planner"] = {"start": round(s5_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s5_t0, 3)}
             print(f"Recorded 05_planner ({marks['05_planner']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 6: Instant Search & Filters ---
             s6_t0 = time.time()
-            s6_budget = scene_budget("06_filters", 13.0)
-            click_first_visible(page, recorder, "06_filters", ["button.sl-tab[data-tab='grid']"], wait_after=1.4, zoom=1.20, label="Stock Grid tab")
+            s6_budget = scene_budget("06_filters", 10.0)
+            click_first_visible(page, recorder, "06_filters", ["button.sl-tab[data-tab='grid']"], wait_after=1.1, zoom=1.20, label="Stock Grid tab")
             inject_cursor(page)
+            # Show Low Stock filter pill, then toggle back to full grid before typing into instant search
+            if click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=1.3, zoom=1.35, label="Low Stock filter"):
+                click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=0.7, zoom=1.25, label="Reset Low Stock filter")
             search_box = page.locator("#sl-search").first
             try:
                 if search_box.is_visible(timeout=2000):
@@ -601,13 +606,13 @@ def main():
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.45, zoom=1.48)
-                        page.keyboard.type("hoodie", delay=110)
-                        time.sleep(1.6)
+                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.35, zoom=1.48)
+                        page.keyboard.type("hoodie", delay=95)
+                        time.sleep(1.5)
             except Exception as e:
                 print(f"  [06_filters] Search box error: {e}", flush=True)
             glide_through_budget(page, recorder, "06_filters", s6_t0, s6_budget, [
-                (760, 420, 1.30),
+                (760, 420, 1.25),
                 (960, 480, 1.05),
             ])
             marks["06_filters"] = {"start": round(s6_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s6_t0, 3)}
