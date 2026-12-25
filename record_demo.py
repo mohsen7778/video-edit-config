@@ -484,140 +484,160 @@ def main():
             inject_cursor(page)
 
             # --- Scene 1: Hook & Dashboard Overview ---
+            # Script: "Managing WooCommerce stock... Meet Tallyman. It's a fast native inventory manager..."
             s1_t0 = time.time()
-            s1_budget = scene_budget("01_hook", 12.0)
+            s1_budget = scene_budget("01_hook", 10.0)
             recorder.log("01_hook", "wide", VIEW_W * 0.5, VIEW_H * 0.5, zoom=1.0)
-            time.sleep(1.2)
-            glide_through_budget(page, recorder, "01_hook", s1_t0, s1_budget, [
-                (540, 280, 1.15),
-                (1180, 360, 1.18),
-                (760, 560, 1.16),
-                (960, 480, 1.02),
-            ])
+            wait_until(s1_t0, s1_budget * 0.42)
+            move_and_click(page, recorder, "01_hook", 540, 290, do_click=False, wait_after=0.5, zoom=1.14)
+            wait_until(s1_t0, s1_budget * 0.68)
+            move_and_click(page, recorder, "01_hook", 1040, 290, do_click=False, wait_after=0.5, zoom=1.14)
+            wait_until(s1_t0, s1_budget * 0.88)
+            move_and_click(page, recorder, "01_hook", 960, 500, do_click=False, wait_after=0.2, zoom=1.02)
+            wait_until(s1_t0, s1_budget)
             marks["01_hook"] = {"start": round(s1_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s1_t0, 3)}
             print(f"Recorded 01_hook ({marks['01_hook']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 2: Inline Editing ---
+            # Script: "Skip opening dozens of product pages. Update stock inline using quick plus or minus math..."
             s2_t0 = time.time()
-            s2_budget = scene_budget("02_inline", 18.0)
+            s2_budget = scene_budget("02_inline", 11.0)
             inject_cursor(page)
+            wait_until(s2_t0, s2_budget * 0.16)
             inputs = page.locator(".sl-stock-input")
             edited = 0
             try:
                 count = min(inputs.count(), 4)
                 new_vals = ["+6", "+8", "-3", "+10"]
+                cues = [0.18, 0.34, 0.50, 0.66]
                 for i in range(count):
+                    wait_until(s2_t0, s2_budget * cues[i])
                     inp = inputs.nth(i)
                     if not inp.is_visible(timeout=1000):
                         continue
                     inp.scroll_into_view_if_needed()
-                    time.sleep(0.25)
+                    time.sleep(0.15)
                     box = inp.bounding_box()
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.45, zoom=1.45)
+                        move_and_click(page, recorder, "02_inline", cx, cy, do_click=True, wait_after=0.25, zoom=1.45)
                         inp.focus()
                         page.keyboard.press("Control+A")
-                        page.keyboard.type(new_vals[i % len(new_vals)], delay=90)
+                        page.keyboard.type(new_vals[i % len(new_vals)], delay=75)
                         edited += 1
-                        time.sleep(0.95)
             except Exception as e:
                 print(f"  [02_inline] Input edit error: {e}", flush=True)
             print(f"  [02_inline] Edited {edited} inline cells", flush=True)
-            glide_through_budget(page, recorder, "02_inline", s2_t0, s2_budget, [
-                (820, 420, 1.25),
-                (1220, 520, 1.25),
-                (960, 480, 1.06),
-            ])
+            wait_until(s2_t0, s2_budget * 0.84)
+            move_and_click(page, recorder, "02_inline", 960, 480, do_click=False, wait_after=0.2, zoom=1.10)
+            wait_until(s2_t0, s2_budget)
             marks["02_inline"] = {"start": round(s2_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s2_t0, 3)}
             print(f"Recorded 02_inline ({marks['02_inline']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 3: Select Reason & Commit Batch (#sl-batch-bar) ---
+            # Script: "Every edit stages automatically in the bottom batch bar. Pick a reason like Restock and click Update Stock..."
             s3_t0 = time.time()
-            s3_budget = scene_budget("03_batch", 20.0)
+            s3_budget = scene_budget("03_batch", 11.0)
             inject_cursor(page)
+            hover_first_visible(page, recorder, "03_batch", ["#sl-batch-bar"], wait_after=0.4, zoom=1.32, label="Staged Batch Bar")
 
-            # Scroll batch bar into view and select a reason tag
+            # Cue: "Pick a reason like Restock" (~36%)
+            wait_until(s3_t0, s3_budget * 0.36)
             reason_sel = page.locator("#sl-batch-reason")
             try:
                 if reason_sel.is_visible(timeout=2000):
                     reason_sel.scroll_into_view_if_needed()
-                    time.sleep(0.35)
+                    time.sleep(0.2)
                     box = reason_sel.bounding_box()
                     if box:
-                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=False, wait_after=0.4, zoom=1.40)
+                        move_and_click(page, recorder, "03_batch", box["x"] + box["width"] / 2.0, box["y"] + box["height"] / 2.0, do_click=False, wait_after=0.3, zoom=1.40)
                     reason_sel.select_option("Restock")
                     print("  [03_batch] Selected batch reason: Restock", flush=True)
-                    time.sleep(0.8)
             except Exception as e:
                 print(f"  [03_batch] Reason select error: {e}", flush=True)
 
-            # Click the real Tallyman commit button (#sl-batch-commit) and verify batch bar closes
+            # Cue: "and click Update Stock to commit your entire batch" (~62%)
+            wait_until(s3_t0, s3_budget * 0.62)
             click_first_visible(
                 page, recorder, "03_batch",
                 ["#sl-batch-commit"],
-                wait_after=1.8, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
+                wait_after=0.9, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
             )
             try:
                 if page.locator("#sl-batch-bar:not(.is-hidden)").is_visible(timeout=1000):
                     page.locator("#sl-batch-commit").click()
-                    print("  [03_batch] Triggered direct fallback click on #sl-batch-commit", flush=True)
                 page.locator("#sl-batch-bar.is-hidden").wait_for(state="attached", timeout=6000)
                 print("  [03_batch] Verified: Batch committed and saved to Audit Ledger", flush=True)
             except Exception as e:
                 print(f"  [03_batch] WARNING: Batch bar still visible after commit: {e}", flush=True)
 
+            # Cue: "with zero page reloads!" (~82%) -> scroll back up to updated totals
+            wait_until(s3_t0, s3_budget * 0.82)
             page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
-            time.sleep(0.6)
-            glide_through_budget(page, recorder, "03_batch", s3_t0, s3_budget, [
-                (960, 340, 1.18),
-                (760, 520, 1.22),
-                (960, 480, 1.04),
-            ])
+            move_and_click(page, recorder, "03_batch", 960, 300, do_click=False, wait_after=0.2, zoom=1.08)
+            wait_until(s3_t0, s3_budget)
             marks["03_batch"] = {"start": round(s3_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s3_t0, 3)}
             print(f"Recorded 03_batch ({marks['03_batch']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 4: Audit History Ledger ---
+            # Script: "Never guess why... The Audit Ledger automatically logs... before and after counts plus user details and batch IDs!"
             s4_t0 = time.time()
             s4_budget = scene_budget("04_ledger", 12.0)
             page.evaluate("window.scrollTo(0, 0)")
-            time.sleep(0.3)
-            click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=1.2, zoom=1.22, label="Audit Ledger tab")
+            time.sleep(0.2)
+            click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=0.7, zoom=1.20, label="Audit Ledger tab")
             inject_cursor(page)
-            # Guide viewer across before/after change, user details, and batch ID on the top logged row
-            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(3)"], wait_after=1.2, zoom=1.38, label="Ledger Change")
-            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(6)"], wait_after=1.2, zoom=1.38, label="Ledger Details")
-            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(7)"], wait_after=1.2, zoom=1.38, label="Ledger Batch ID")
-            glide_through_budget(page, recorder, "04_ledger", s4_t0, s4_budget, [
-                (960, 460, 1.05),
-            ])
+
+            wait_until(s4_t0, s4_budget * 0.44)
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.4, zoom=1.38, label="Ledger Before/After Change")
+            wait_until(s4_t0, s4_budget * 0.68)
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(6)"], wait_after=0.4, zoom=1.38, label="Ledger User Details")
+            wait_until(s4_t0, s4_budget * 0.84)
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(7)"], wait_after=0.3, zoom=1.38, label="Ledger Batch ID")
+            wait_until(s4_t0, s4_budget)
             marks["04_ledger"] = {"start": round(s4_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s4_t0, 3)}
             print(f"Recorded 04_ledger ({marks['04_ledger']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 5: Reorder Forecasting / Smart Planner ---
+            # Script: "Stay ahead of stockouts with Smart Planner. Check daily sales velocity and stock runway or test promo and peak demand multipliers to export your reorder list in seconds!"
             s5_t0 = time.time()
             s5_budget = scene_budget("05_planner", 12.0)
-            click_first_visible(page, recorder, "05_planner", ["button.sl-tab[data-tab='planner']"], wait_after=1.2, zoom=1.22, label="Smart Planner tab")
+            click_first_visible(page, recorder, "05_planner", ["button.sl-tab[data-tab='planner']"], wait_after=0.8, zoom=1.20, label="Smart Planner tab")
             inject_cursor(page)
-            hover_first_visible(page, recorder, "05_planner", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.9, zoom=1.35, label="Velocity column")
-            click_first_visible(page, recorder, "05_planner", ["button:has-text('1.5x Promo')"], wait_after=1.1, zoom=1.36, label="1.5x Promo multiplier")
-            click_first_visible(page, recorder, "05_planner", ["button:has-text('2.0x Peak')"], wait_after=1.1, zoom=1.36, label="2.0x Peak multiplier")
-            hover_first_visible(page, recorder, "05_planner", ["button:has-text('Export Reorder CSV')"], wait_after=1.0, zoom=1.38, label="Export Reorder CSV")
-            glide_through_budget(page, recorder, "05_planner", s5_t0, s5_budget, [
-                (960, 480, 1.05),
-            ])
+            # Trigger Recalculate silently via JS if velocity is stale so real numbers populate immediately
+            try:
+                page.evaluate("document.querySelector('button[id*=\"recalc\"], button:has-text(\"Recalculate\")')?.click()")
+            except Exception:
+                pass
+            wait_until(s5_t0, s5_budget * 0.28)
+            hover_first_visible(page, recorder, "05_planner", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.4, zoom=1.36, label="Velocity & Runway")
+            wait_until(s5_t0, s5_budget * 0.50)
+            click_first_visible(page, recorder, "05_planner", ["button:has-text('1.5x Promo')"], wait_after=0.5, zoom=1.36, label="1.5x Promo multiplier")
+            wait_until(s5_t0, s5_budget * 0.68)
+            click_first_visible(page, recorder, "05_planner", ["button:has-text('2.0x Peak')"], wait_after=0.5, zoom=1.36, label="2.0x Peak multiplier")
+            wait_until(s5_t0, s5_budget * 0.84)
+            hover_first_visible(page, recorder, "05_planner", ["button:has-text('Export Reorder CSV')"], wait_after=0.3, zoom=1.38, label="Export Reorder CSV")
+            wait_until(s5_t0, s5_budget)
             marks["05_planner"] = {"start": round(s5_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s5_t0, 3)}
             print(f"Recorded 05_planner ({marks['05_planner']['recorded_dur']:.2f}s)", flush=True)
 
             # --- Scene 6: Instant Search & Filters ---
+            # Script: "Finding any product takes milliseconds. Filter your grid by stock health or category or type any product name or SKU into the instant search bar!"
             s6_t0 = time.time()
             s6_budget = scene_budget("06_filters", 10.0)
-            click_first_visible(page, recorder, "06_filters", ["button.sl-tab[data-tab='grid']"], wait_after=1.1, zoom=1.20, label="Stock Grid tab")
+            click_first_visible(page, recorder, "06_filters", ["button.sl-tab[data-tab='grid']"], wait_after=0.6, zoom=1.18, label="Stock Grid tab")
             inject_cursor(page)
-            # Show Low Stock filter pill, then toggle back to full grid before typing into instant search
-            if click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=1.3, zoom=1.35, label="Low Stock filter"):
-                click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=0.7, zoom=1.25, label="Reset Low Stock filter")
+
+            # Cue: "Filter your grid by stock health" (~22%)
+            wait_until(s6_t0, s6_budget * 0.22)
+            low_clicked = click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=0.9, zoom=1.34, label="Low Stock filter")
+            wait_until(s6_t0, s6_budget * 0.48)
+            if low_clicked:
+                click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=0.4, zoom=1.20, label="Reset Low Stock filter")
+
+            # Cue: "or type any product name or SKU into the instant search bar!" (~58%)
+            wait_until(s6_t0, s6_budget * 0.58)
             search_box = page.locator("#sl-search").first
             try:
                 if search_box.is_visible(timeout=2000):
@@ -625,15 +645,13 @@ def main():
                     if box:
                         cx = box["x"] + box["width"] / 2.0
                         cy = box["y"] + box["height"] / 2.0
-                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.35, zoom=1.48)
-                        page.keyboard.type("hoodie", delay=95)
-                        time.sleep(1.5)
+                        move_and_click(page, recorder, "06_filters", cx, cy, do_click=True, wait_after=0.25, zoom=1.45)
+                        page.keyboard.type("hoodie", delay=85)
             except Exception as e:
                 print(f"  [06_filters] Search box error: {e}", flush=True)
-            glide_through_budget(page, recorder, "06_filters", s6_t0, s6_budget, [
-                (760, 420, 1.25),
-                (960, 480, 1.05),
-            ])
+            wait_until(s6_t0, s6_budget * 0.85)
+            move_and_click(page, recorder, "06_filters", 760, 420, do_click=False, wait_after=0.2, zoom=1.16)
+            wait_until(s6_t0, s6_budget)
             marks["06_filters"] = {"start": round(s6_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s6_t0, 3)}
             print(f"Recorded 06_filters ({marks['06_filters']['recorded_dur']:.2f}s)", flush=True)
 
