@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import wave
@@ -11,40 +12,49 @@ AUDIO_DIR = os.path.join(WORK_DIR, "audio")
 SCENES = [
     (
         "01_hook",
-        "Managing WooCommerce stock one product page at a time is slow, repetitive, and easy to mess up. Meet Tallyman, a fast, native inventory manager built right inside your WordPress admin.",
+        "Managing WooCommerce stock one product page at a time is slow and repetitive. Meet Tallyman. It's a fast native inventory manager built right inside your WordPress admin!",
     ),
     (
         "02_inline",
-        "Instead of clicking into dozens of individual products, edit stock quantities, regular prices, and statuses directly in one clean spreadsheet view. Every cell responds immediately, highlighting modified rows so you always know what is staged before anything goes live on your store.",
+        "Skip opening dozens of product pages. Update stock inline using quick plus or minus math and see every staged change highlighted live before anything goes live!",
     ),
     (
         "03_batch",
-        "Need to update a whole collection at once? Select multiple products, open the bulk adjustment bar, and increase or decrease stock by a fixed amount or percentage. Tallyman lets you preview every single change side by side, then commit the entire batch in one click with zero page reloads.",
+        "Every edit stages automatically in the bottom batch bar. Pick a reason like Restock and click Update Stock to commit your entire batch in one click with zero page reloads!",
     ),
     (
         "04_ledger",
-        "Never wonder why a stock count changed. Every manual edit, bulk update, and order deduction is recorded automatically in the audit history ledger. Inspect exactly who changed what, the before and after quantities, and the exact timestamp with complete accountability.",
+        "Never guess why an inventory number changed. The Audit Ledger automatically logs every manual edit and batch update with exact before and after counts plus user details and batch IDs!",
     ),
     (
         "05_planner",
-        "Stay ahead of stockouts with built-in local reorder forecasting. Tallyman analyzes your store's order history to calculate daily sales velocity and estimated days of stock left, flagging low-stock products early so you can restock before you lose sales.",
+        "Stay ahead of stockouts with Smart Planner. Check daily sales velocity and stock runway or test promo and peak demand multipliers to export your reorder list in seconds!",
     ),
     (
         "06_filters",
-        "When your catalog grows, finding the right item takes milliseconds. Filter by stock status, category, or low-stock threshold, or type any SKU or product name into the instant search bar.",
+        "Finding any product takes milliseconds. Filter your grid by stock health or category or type any product name or SKU into the instant search bar!",
     ),
     (
         "07_outro",
-        "Tallyman is free on WordPress.org, fully HPOS compatible, and built with zero external tracking. Install it today and take control of your WooCommerce inventory.",
+        "Tallyman is free on WordPress.org and fully HPOS compatible with zero external tracking. Install it today and take full control of your WooCommerce inventory!",
     ),
 ]
+
+
+def fade_edges(audio, sample_rate, fade_ms=12):
+    out = audio.copy()
+    fade = min(int(sample_rate * fade_ms / 1000), len(out) // 4)
+    if fade > 0:
+        out[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return out
 
 
 def save_wav_pcm16(wav_tensor, sample_rate, out_path):
     audio = wav_tensor.detach().cpu().float().numpy()
     if audio.ndim > 1:
         audio = audio.squeeze()
-    audio = np.clip(audio, -1.0, 1.0)
+    audio = fade_edges(np.clip(audio, -1.0, 1.0), sample_rate)
     pcm16 = (audio * 32767.0).astype(np.int16)
 
     with wave.open(out_path, "wb") as wf:
@@ -82,12 +92,21 @@ def main():
     print(f"Loading ChatterboxTTS on {device}...", flush=True)
     model = ChatterboxTTS.from_pretrained(device=device)
 
+    gen_params = inspect.signature(model.generate).parameters
+    gen_kwargs = {"exaggeration": 0.65, "cfg_weight": 0.50}
+    if "temperature" in gen_params:
+        gen_kwargs["temperature"] = 0.80
+    if "min_p" in gen_params:
+        gen_kwargs["min_p"] = 0.05
+    if "top_p" in gen_params:
+        gen_kwargs["top_p"] = 1.0
+
     timings = {}
     total_dur = 0.0
     for name, text in SCENES:
         wav_path = os.path.join(AUDIO_DIR, f"{name}.wav")
         print(f"Synthesizing {name}...", flush=True)
-        wav = model.generate(text, exaggeration=0.45, cfg_weight=0.5)
+        wav = model.generate(text, **gen_kwargs)
         dur = save_wav_pcm16(wav, model.sr, wav_path)
         total_dur += dur
         timings[name] = {
