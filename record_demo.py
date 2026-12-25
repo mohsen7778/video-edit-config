@@ -570,9 +570,10 @@ def main():
 
             context = browser.new_context(
                 viewport={"width": VIEW_W, "height": VIEW_H},
+                device_scale_factor=1.5,
                 storage_state=storage_state,
                 record_video_dir=REC_DIR,
-                record_video_size={"width": VIEW_W, "height": VIEW_H},
+                record_video_size={"width": int(VIEW_W * 1.5), "height": int(VIEW_H * 1.5)},
             )
             page = context.new_page()
             rec_t0 = time.time()
@@ -657,8 +658,12 @@ def main():
             except Exception as e:
                 print(f"  [03_batch] Reason select error: {e}", flush=True)
 
-            # Cue: "and click Update Stock to commit your entire batch" (~62%)
-            wait_until(s3_t0, s3_budget * 0.62)
+            # Cue: "or discard anytime" (~50%) -> briefly highlight Discard safety net
+            wait_until(s3_t0, s3_budget * 0.50)
+            hover_first_visible(page, recorder, "03_batch", ["button:has-text('Discard')"], wait_after=0.35, zoom=1.40, label="Discard button")
+
+            # Cue: "then click Update Stock to commit your entire batch" (~64%)
+            wait_until(s3_t0, s3_budget * 0.64)
             click_first_visible(
                 page, recorder, "03_batch",
                 ["#sl-batch-commit"],
@@ -689,12 +694,14 @@ def main():
             click_first_visible(page, recorder, "04_ledger", ["button.sl-tab[data-tab='ledger']"], wait_after=0.7, zoom=1.20, label="Audit Ledger tab")
             inject_cursor(page)
 
-            wait_until(s4_t0, s4_budget * 0.44)
-            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.4, zoom=1.38, label="Ledger Before/After Change")
+            wait_until(s4_t0, s4_budget * 0.36)
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(3)"], wait_after=0.35, zoom=1.38, label="Ledger Before/After Change")
+            wait_until(s4_t0, s4_budget * 0.54)
+            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(6)"], wait_after=0.35, zoom=1.38, label="Ledger User Details")
             wait_until(s4_t0, s4_budget * 0.68)
-            hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(6)"], wait_after=0.4, zoom=1.38, label="Ledger User Details")
-            wait_until(s4_t0, s4_budget * 0.84)
             hover_first_visible(page, recorder, "04_ledger", ["table tbody tr:first-child td:nth-child(7)"], wait_after=0.3, zoom=1.38, label="Ledger Batch ID")
+            wait_until(s4_t0, s4_budget * 0.80)
+            hover_first_visible(page, recorder, "04_ledger", ["input[placeholder*='Search SKU']", "select"], wait_after=0.4, zoom=1.32, label="Ledger Search & Source Filter")
             wait_until(s4_t0, s4_budget)
             marks["04_ledger"] = {"start": round(s4_t0 - rec_t0, 3), "recorded_dur": round(time.time() - s4_t0, 3)}
             print(f"Recorded 04_ledger ({marks['04_ledger']['recorded_dur']:.2f}s)", flush=True)
@@ -736,8 +743,11 @@ def main():
             if low_clicked:
                 click_first_visible(page, recorder, "06_filters", ["button:has-text('Low Stock')"], wait_after=0.4, zoom=1.20, label="Reset Low Stock filter")
 
-            # Cue: "or type any product name or SKU into the instant search bar!" (~58%)
-            wait_until(s6_t0, s6_budget * 0.58)
+            # Cue: "or sort by risk export your grid to CSV" (~50%)
+            hover_first_visible(page, recorder, "06_filters", ["button:has-text('Export CSV')"], wait_after=0.35, zoom=1.32, label="Export CSV")
+
+            # Cue: "or type any product name or SKU into the instant search bar!" (~64%)
+            wait_until(s6_t0, s6_budget * 0.64)
             search_box = page.locator("#sl-search").first
             try:
                 if search_box.is_visible(timeout=2000):
