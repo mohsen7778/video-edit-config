@@ -6,6 +6,8 @@ import subprocess
 import time
 import urllib.request
 import zipfile
+import cv2
+import numpy as np
 from playwright.sync_api import sync_playwright
 
 WORK_DIR = "/kaggle/working/tallyman_demo"
