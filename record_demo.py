@@ -210,8 +210,57 @@ echo "BOOTSTRAP_OK\\n";
     print("Local WordPress setup complete.", flush=True)
 
 
+def generate_mock_product_images(out_dir="/tmp/tm_mock_thumbs"):
+    """Generate 8 crisp studio-style product thumbnail PNGs locally (no network dependency)."""
+    os.makedirs(out_dir, exist_ok=True)
+    specs = [
+        ("HD-101", (245, 236, 224), (72, 58, 44), "hoodie"),
+        ("SW-204", (232, 238, 248), (52, 74, 118), "sweater"),
+        ("BG-309", (226, 242, 234), (44, 102, 74), "tote"),
+        ("MG-412", (248, 232, 236), (142, 54, 72), "mug"),
+        ("PT-515", (238, 234, 246), (82, 62, 128), "pants"),
+        ("WL-618", (246, 238, 222), (124, 78, 36), "wallet"),
+        ("TS-721", (224, 242, 248), (38, 106, 134), "tee"),
+        ("JK-824", (230, 236, 232), (48, 86, 66), "jacket"),
+    ]
+    for sku, bg_bgr, fg_bgr, kind in specs:
+        img = np.full((300, 300, 3), bg_bgr, dtype=np.uint8)
+        # Subtle inner studio frame
+        cv2.rectangle(img, (12, 12), (288, 288), (255, 255, 255), 3, cv2.LINE_AA)
+        if kind in ("hoodie", "sweater", "tee", "jacket"):
+            torso = np.array([[95, 90], [205, 90], [215, 235], [85, 235]], np.int32)
+            l_sleeve = np.array([[95, 90], [50, 145], [75, 168], [98, 132]], np.int32)
+            r_sleeve = np.array([[205, 90], [250, 145], [225, 168], [202, 132]], np.int32)
+            cv2.fillPoly(img, [torso, l_sleeve, r_sleeve], fg_bgr, cv2.LINE_AA)
+            cv2.ellipse(img, (150, 90), (26, 18), 0, 0, 180, bg_bgr, -1, cv2.LINE_AA)
+            if kind == "hoodie":
+                cv2.ellipse(img, (150, 88), (34, 28), 0, 180, 360, fg_bgr, 10, cv2.LINE_AA)
+            elif kind == "jacket":
+                cv2.line(img, (150, 106), (150, 235), (245, 245, 245), 4, cv2.LINE_AA)
+        elif kind == "tote":
+            cv2.ellipse(img, (150, 105), (38, 42), 0, 180, 360, fg_bgr, 10, cv2.LINE_AA)
+            cv2.rectangle(img, (86, 105), (214, 238), fg_bgr, -1, cv2.LINE_AA)
+        elif kind == "mug":
+            cv2.rectangle(img, (104, 88), (196, 232), fg_bgr, -1, cv2.LINE_AA)
+            cv2.ellipse(img, (196, 158), (28, 34), 0, -90, 90, fg_bgr, 11, cv2.LINE_AA)
+            cv2.rectangle(img, (98, 76), (202, 92), (45, 45, 50), -1, cv2.LINE_AA)
+        elif kind == "pants":
+            l_leg = np.array([[100, 75], [148, 75], [142, 242], [104, 242]], np.int32)
+            r_leg = np.array([[152, 75], [200, 75], [196, 242], [158, 242]], np.int32)
+            cv2.fillPoly(img, [l_leg, r_leg], fg_bgr, cv2.LINE_AA)
+            cv2.rectangle(img, (100, 75), (200, 118), fg_bgr, -1, cv2.LINE_AA)
+        elif kind == "wallet":
+            cv2.rectangle(img, (72, 108), (228, 212), fg_bgr, -1, cv2.LINE_AA)
+            cv2.rectangle(img, (176, 146), (234, 174), (245, 245, 245), -1, cv2.LINE_AA)
+            cv2.circle(img, (194, 160), 6, fg_bgr, -1, cv2.LINE_AA)
+        cv2.putText(img, sku, (102, 274), cv2.FONT_HERSHEY_SIMPLEX, 0.72, fg_bgr, 2, cv2.LINE_AA)
+        cv2.imwrite(os.path.join(out_dir, f"{sku}.png"), img)
+    return out_dir
+
+
 def ensure_demo_data():
-    """Guarantee 8 WooCommerce products + sample orders exist (runs in a fresh PHP process)."""
+    """Guarantee 8 WooCommerce products with mock images, backdated sales orders, and clean stock."""
+    thumb_dir = generate_mock_product_images()
     seed_php = os.path.join(WP_DIR, "_seed_demo_data.php")
     with open(seed_php, "w", encoding="utf-8") as f:
         f.write(f"""<?php
@@ -220,38 +269,38 @@ $_SERVER['SERVER_NAME'] = '127.0.0.1';
 $_SERVER['REQUEST_URI'] = '/';
 $_SERVER['REQUEST_METHOD'] = 'GET';
 require_once __DIR__ . '/wp-load.php';
+require_once ABSPATH . 'wp-admin/includes/image.php';
 
 if (!class_exists('WC_Product_Simple')) {{
     echo "WC_NOT_LOADED\\n";
     exit(1);
 }}
 
-// Enable pretty permalinks so /wp-json/tallyman/v1/... works cleanly with query params
 if (get_option('permalink_structure') !== '/%postname%/') {{
     update_option('permalink_structure', '/%postname%/');
     flush_rewrite_rules();
 }}
 
-$counts = wp_count_posts('product');
-$existing = isset($counts->publish) ? intval($counts->publish) : 0;
-$product_ids = array();
+$items = array(
+    array('Classic Cotton Hoodie', 'HD-101', '54.00', 18),
+    array('Merino Crewneck Sweater', 'SW-204', '89.00', 12),
+    array('Canvas Utility Tote', 'BG-309', '32.00', 39),
+    array('Insulated Travel Mug', 'MG-412', '28.00', 17),
+    array('Slim Chino Trousers', 'PT-515', '68.00', 25),
+    array('Leather Card Wallet', 'WL-618', '45.00', 3),
+    array('Heavyweight Tee Pack', 'TS-721', '38.00', 60),
+    array('Waterproof Trail Jacket', 'JK-824', '129.00', 4),
+);
 
-if ($existing < 8) {{
-    $items = array(
-        array('Classic Cotton Hoodie', 'HD-101', '54.00', 18),
-        array('Merino Crewneck Sweater', 'SW-204', '89.00', 4),
-        array('Canvas Utility Tote', 'BG-309', '32.00', 42),
-        array('Insulated Travel Mug', 'MG-412', '28.00', 7),
-        array('Slim Chino Trousers', 'PT-515', '68.00', 25),
-        array('Leather Card Wallet', 'WL-618', '45.00', 3),
-        array('Heavyweight Tee Pack', 'TS-721', '38.00', 60),
-        array('Waterproof Trail Jacket', 'JK-824', '129.00', 9),
-    );
-    foreach ($items as $it) {{
-        if (wc_get_product_id_by_sku($it[1])) {{
-            $product_ids[] = wc_get_product_id_by_sku($it[1]);
-            continue;
-        }}
+$product_ids = array();
+$upload_dir = wp_upload_dir();
+$thumb_dir = '{thumb_dir}';
+
+foreach ($items as $it) {{
+    $pid = wc_get_product_id_by_sku($it[1]);
+    if ($pid) {{
+        $p = wc_get_product($pid);
+    }} else {{
         $p = new WC_Product_Simple();
         $p->set_name($it[0]);
         $p->set_sku($it[1]);
@@ -260,27 +309,70 @@ if ($existing < 8) {{
         $p->set_stock_quantity($it[3]);
         $p->set_stock_status('instock');
         $p->set_status('publish');
-        $product_ids[] = $p->save();
+        $pid = $p->save();
     }}
-    echo "SEEDED_PRODUCTS=" . count($product_ids) . "\\n";
-}} else {{
-    echo "EXISTING_PRODUCTS=" . $existing . "\\n";
-    $q = wc_get_products(array('limit' => 8, 'return' => 'ids'));
-    $product_ids = $q;
+
+    // Attach crisp local mock product thumbnail if missing
+    if (!$p->get_image_id()) {{
+        $src = $thumb_dir . '/' . $it[1] . '.png';
+        if (file_exists($src)) {{
+            wp_mkdir_p($upload_dir['path']);
+            $dest = $upload_dir['path'] . '/' . strtolower($it[1]) . '.png';
+            copy($src, $dest);
+            $attach_id = wp_insert_attachment(array(
+                'post_mime_type' => 'image/png',
+                'post_title' => $it[0],
+                'post_content' => '',
+                'post_status' => 'inherit',
+            ), $dest, $pid);
+            if (!is_wp_error($attach_id)) {{
+                $meta = wp_generate_attachment_metadata($attach_id, $dest);
+                wp_update_attachment_metadata($attach_id, $meta);
+                $p->set_image_id($attach_id);
+                $p->save();
+            }}
+        }}
+    }}
+    $product_ids[] = $pid;
 }}
 
-// Seed a few completed orders so Reorder Forecasting has sales velocity data
-$orders = wc_get_orders(array('limit' => 1, 'return' => 'ids'));
-if (empty($orders) && !empty($product_ids)) {{
-    for ($d = 1; $d <= 4; $d++) {{
+// Seed backdated completed orders across the last 14 days so Smart Planner has real sales velocity
+$orders = wc_get_orders(array('limit' => 20, 'return' => 'ids'));
+if (count($orders) < 8 && !empty($product_ids)) {{
+    $days_ago_list = array(13, 11, 9, 7, 5, 4, 2, 1);
+    for ($i = 0; $i < count($days_ago_list); $i++) {{
         $order = wc_create_order();
-        $pid = $product_ids[($d - 1) % count($product_ids)];
-        $order->add_product(wc_get_product($pid), $d + 1);
+        $pid1 = $product_ids[$i % count($product_ids)];
+        $pid2 = $product_ids[($i + 3) % count($product_ids)];
+        $order->add_product(wc_get_product($pid1), 3 + ($i % 3));
+        $order->add_product(wc_get_product($pid2), 2 + ($i % 2));
+        $dt = gmdate('Y-m-d H:i:s', time() - ($days_ago_list[$i] * 86400));
+        $order->set_date_created($dt);
         $order->calculate_totals();
         $order->update_status('completed', 'Demo seed order', true);
+        $order->save();
+        if (class_exists('Automattic\\WooCommerce\\Admin\\API\\Reports\\Orders\\Stats\\DataStore')) {{
+            Automattic\\WooCommerce\\Admin\\API\\Reports\\Orders\\Stats\\DataStore::sync_order($order->get_id());
+        }}
+        if (class_exists('Automattic\\WooCommerce\\Admin\\API\\Reports\\Products\\DataStore')) {{
+            Automattic\\WooCommerce\\Admin\\API\\Reports\\Products\\DataStore::sync_order_products($order->get_id());
+        }}
     }}
-    echo "SEEDED_ORDERS=4\\n";
+    echo "SEEDED_ORDERS=8\\n";
 }}
+
+// Reset clean starting stock AFTER orders so Low Stock (<=5) always has 2 real matches (3 and 4)
+foreach ($items as $it) {{
+    $pid = wc_get_product_id_by_sku($it[1]);
+    if ($pid) {{
+        $p = wc_get_product($pid);
+        $p->set_manage_stock(true);
+        $p->set_stock_quantity($it[3]);
+        $p->set_stock_status('instock');
+        $p->save();
+    }}
+}}
+echo "DEMO_READY=" . count($product_ids) . "\\n";
 """)
     res = subprocess.run(
         ["php", "-d", "memory_limit=512M", seed_php],
