@@ -203,7 +203,7 @@ def render_live_scene(scene_name, mark, timing, events, out_clip):
         "-f", "rawvideo", "-pix_fmt", "bgr24",
         "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS),
         "-i", "pipe:0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "10",
         "-pix_fmt", "yuv420p",
         vid_only,
     ]
@@ -266,7 +266,7 @@ def render_outro_scene(timing, out_clip):
         "-f", "rawvideo", "-pix_fmt", "bgr24",
         "-s", f"{OUT_W}x{OUT_H}", "-r", str(FPS),
         "-i", "pipe:0",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "10",
         "-pix_fmt", "yuv420p",
         vid_only,
     ]
@@ -353,7 +353,7 @@ def concat_with_xfade(clips, durs):
             *inputs,
             "-filter_complex", filter_complex,
             "-map", f"[{prev_v}]", "-map", "[afinal]",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "15",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
             FINAL_MP4,
