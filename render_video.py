@@ -344,6 +344,7 @@ def concat_with_xfade(clips, durs):
         prev_a = out_a
         cum = offset + durs[i]
 
+    v_filters.append(f"[{prev_v}]unsharp=3:3:0.35:3:3:0.0[vfinal]")
     a_filters.append(f"[{prev_a}]loudnorm=I=-14:TP=-1.5:LRA=11[afinal]")
     filter_complex = ";".join(v_filters + a_filters)
 
@@ -352,8 +353,9 @@ def concat_with_xfade(clips, durs):
             "ffmpeg", "-y",
             *inputs,
             "-filter_complex", filter_complex,
-            "-map", f"[{prev_v}]", "-map", "[afinal]",
-            "-c:v", "libx264", "-preset", "slow", "-crf", "15",
+            "-map", "[vfinal]", "-map", "[afinal]",
+            "-c:v", "libx264", "-preset", "slow", "-crf", "12",
+            "-profile:v", "high", "-level", "4.2",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-ac", "2",
             FINAL_MP4,
