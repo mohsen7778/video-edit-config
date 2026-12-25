@@ -12,7 +12,7 @@ AUDIO_DIR = os.path.join(WORK_DIR, "audio")
 SCENES = [
     (
         "01_hook",
-        "Managing WooCommerce stock one product page at a time is slow and repetitive. Meet Tallyman. It's a fast native inventory manager built right inside your WordPress admin!",
+        "Managing WooCommerce stock one product page at a time is slow and repetitive. Meet Tallyman. Check your total units and retail value at a glance right inside your WordPress admin!",
     ),
     (
         "02_inline",
@@ -20,19 +20,19 @@ SCENES = [
     ),
     (
         "03_batch",
-        "Every edit stages automatically in the bottom batch bar. Pick a reason like Restock and click Update Stock to commit your entire batch in one click with zero page reloads!",
+        "Every edit stages automatically in the bottom batch bar. Pick a reason like Restock or discard anytime then click Update Stock to commit your entire batch in one click with zero page reloads!",
     ),
     (
         "04_ledger",
-        "Never guess why an inventory number changed. The Audit Ledger automatically logs every manual edit and batch update with exact before and after counts plus user details and batch IDs!",
+        "Never guess why an inventory number changed. The Audit Ledger logs every edit with exact before and after counts plus user details and batch IDs so you can search any SKU or filter by source instantly!",
     ),
     (
         "05_planner",
-        "Stay ahead of stockouts with Smart Planner. Check daily sales velocity and stock runway or test promo and peak demand multipliers to export your reorder list in seconds!",
+        "Stay ahead of stockouts with Smart Planner. Spot critical risk SKUs and daily sales velocity or test promo and peak demand multipliers and export your reorder CSV in seconds!",
     ),
     (
         "06_filters",
-        "Finding any product takes milliseconds. Filter your grid by stock health or category or type any product name or SKU into the instant search bar!",
+        "Finding any product takes milliseconds. Filter by stock health or sort by risk export your grid to CSV or type any product name or SKU into the instant search bar!",
     ),
     (
         "07_outro",
