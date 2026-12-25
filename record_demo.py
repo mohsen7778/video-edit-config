@@ -670,12 +670,15 @@ def main():
                 wait_after=0.9, zoom=1.44, label="Commit Batch (#sl-batch-commit)",
             )
             try:
-                if page.locator("#sl-batch-bar:not(.is-hidden)").is_visible(timeout=1000):
-                    page.locator("#sl-batch-commit").click()
-                page.locator("#sl-batch-bar.is-hidden").wait_for(state="attached", timeout=6000)
+                page.locator("#sl-batch-bar.is-hidden").wait_for(state="attached", timeout=4000)
                 print("  [03_batch] Verified: Batch committed and saved to Audit Ledger", flush=True)
-            except Exception as e:
-                print(f"  [03_batch] WARNING: Batch bar still visible after commit: {e}", flush=True)
+            except Exception:
+                try:
+                    page.locator("#sl-batch-commit").click(timeout=2000)
+                    page.locator("#sl-batch-bar.is-hidden").wait_for(state="attached", timeout=4000)
+                    print("  [03_batch] Verified after fallback click", flush=True)
+                except Exception as e:
+                    print(f"  [03_batch] WARNING: Batch bar still visible after commit: {e}", flush=True)
 
             # Cue: "with zero page reloads!" (~82%) -> scroll back up to updated totals
             wait_until(s3_t0, s3_budget * 0.82)
